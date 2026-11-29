@@ -113,9 +113,9 @@ export function createResendClient(apiKey: string) {
 
 	async function request<T>(
 		path: string,
-		init: RequestInit & { idempotencyKey?: string } = {}
+		init: RequestInit & { idempotencyKey?: string; deadline?: boolean } = {}
 	): Promise<T> {
-		const { idempotencyKey, ...rest } = init;
+		const { idempotencyKey, deadline = true, ...rest } = init;
 		const headers: Record<string, string> = {
 			Authorization: `Bearer ${apiKey}`,
 			...(rest.body ? { 'Content-Type': 'application/json' } : {}),
@@ -127,7 +127,7 @@ export function createResendClient(apiKey: string) {
 		}
 
 		const response = await fetch(`${API_BASE}${path}`, {
-			...rest, headers, redirect: 'manual', signal: AbortSignal.timeout(10_000)
+			...rest, headers, redirect: 'manual', ...(deadline ? { signal: AbortSignal.timeout(10_000) } : {})
 		});
 		const raw = await response.text();
 		const parsed = raw ? safeJsonParse(raw) : null;
@@ -170,7 +170,8 @@ export function createResendClient(apiKey: string) {
 			return request<{ id: string }>('/emails', {
 				method: 'POST',
 				body: JSON.stringify(payload),
-				idempotencyKey
+				idempotencyKey,
+				deadline: false
 			});
 		},
 

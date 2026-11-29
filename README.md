@@ -114,29 +114,34 @@ leave its MX and routing rules alone until you have a separate cutover plan.
 
 ### Track A — Resend
 
-1. **Verify the domain** in Resend (**Domains → Add Domain**) and add every
-   record they show, including the apex `MX` — without it, mail never arrives.
-   Enable **sending and receiving** on the domain.
+1. **For sending**, add and verify the domain in Resend (**Domains → Add Domain**),
+   enable **Sending**, and publish the sending records Resend shows (DKIM and SPF).
+   You don't need to enable Receiving or replace your existing inbound MX.
+   Set `RESEND_API_KEY`; a sending-only key works for delivery.
 
-2. **Set the runtime API key.** A sending-only key works for sending. If you
-   receive through Resend, configure `RESEND_RECEIVING_API_KEY` with access to
-   the Received Emails API, or use the existing full-access `RESEND_API_KEY`
-   for both. Setup automation has a separate, optional grant.
+2. **For receiving**, enable **Receiving** on the domain and publish the
+   receiving MX records when you're ready to route mail to Resend. This doesn't
+   require Sending. Set `RESEND_RECEIVING_API_KEY` with access to the Received
+   Emails API, or reuse a full-access `RESEND_API_KEY` if you also send with Resend.
+   Setup automation can use a separate, optional grant.
 
    ```bash
-   bunx wrangler secret put RESEND_API_KEY
+   bunx wrangler secret put RESEND_RECEIVING_API_KEY
    ```
 
-3. **Deploy, then create the webhook** (the URL must be public):
+3. **Deploy, then create the webhook** for receiving, for sending status
+   updates, or for both (the URL must be public):
 
    ```bash
    bun run deploy
    ```
 
    In [Resend → Webhooks](https://resend.com/webhooks) add a webhook pointing to
-   `https://<your-worker-url>/api/webhooks/resend` with the events
-   `email.received`, `email.sent`, `email.delivered`, `email.bounced`,
-   `email.complained`, `email.delivery_delayed`, `email.failed`.
+   `https://<your-worker-url>/api/webhooks/resend`. Subscribe to `email.received`
+   for receiving. For sending status updates, subscribe to `email.sent`,
+   `email.delivered`, `email.bounced`, `email.complained`,
+   `email.delivery_delayed`, and `email.failed`. Sending itself doesn't require
+   a webhook.
 
 4. **Save the signing secret** (shown once) and set `APP_URL` to the app's
    public URL so Admin can check the exact webhook endpoint. Deploy your binding
@@ -155,25 +160,31 @@ While testing, a DMARC record on `_dmarc` is recommended:
 
 The zone must use **Cloudflare DNS**.
 
-1. **Onboard the domain** for both
+1. **For sending**, onboard the domain in
    [Email Sending](https://dash.cloudflare.com/?to=/:account/email-service/sending)
-   and [Email Routing](https://dash.cloudflare.com/?to=/:account/email-service/routing)
-   in the dashboard, or with Wrangler 4.123+:
+   or with Wrangler 4.123+, and keep the Worker `send_email` binding named
+   `EMAIL`. Sending doesn't require Email Routing.
 
    ```bash
    bunx wrangler email sending enable yourdomain.com
+   ```
+
+2. **For receiving**, enable
+   [Email Routing](https://dash.cloudflare.com/?to=/:account/email-service/routing)
+   when you're ready to route inbound mail to Cloudflare. This doesn't require
+   Email Sending onboarding or the `EMAIL` binding.
+
+   ```bash
    bunx wrangler email routing enable yourdomain.com
    ```
 
-2. **Route inbound mail to the Worker.** In the Email Routing dashboard, enable
-   **Catch-all** with the action **Send to a Worker** → this app. The catch-all
-   is what lets users create arbitrary addresses in Settings. (This step is
-   dashboard-only — the CLI can't set a Worker as the catch-all action.)
+   In the Email Routing dashboard, enable **Catch-all** with the action
+   **Send to a Worker** → this app. The catch-all is what lets users create
+   arbitrary addresses in Settings. The CLI can't set a Worker as the catch-all
+   action.
 
-3. **Configure the Worker** and deploy. Keep the `send_email` binding named
-   `EMAIL` if you send with Cloudflare. An inbound-only setup doesn't need that
-   binding. `CLOUDFLARE_SETUP_WORKER` can name the deployed Worker in the guided
-   setup; it doesn't create a routing rule.
+3. **Deploy the Worker.** For guided receiving setup, `CLOUDFLARE_SETUP_WORKER`
+   can name the deployed Worker; it doesn't create a routing rule.
 
    ```bash
    bun run deploy

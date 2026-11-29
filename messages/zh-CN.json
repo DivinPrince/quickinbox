@@ -84,6 +84,7 @@
 		"deliveryTest": "如何测试投递",
 		"deliveryManual": "使用你控制的外部邮箱向 Quickinbox 地址发送邮件，并确认收到。然后从该 Quickinbox 地址向外部邮箱发信并确认收到。请分别测试收信和发信。",
 		"previousProvider": "当前服务商",
+		"pinOutbound": "要保留的发信服务商",
 		"changeReceiving": "更改收信服务商",
 		"changeSending": "更改发信服务商",
 		"switchPreview": "{direction}：{from} → {to}。另行批准切换之前，Quickinbox 会保留当前服务商。",

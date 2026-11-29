@@ -113,13 +113,18 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 			}
 			if (sending && remote && !mismatch) {
 				const step = result.outbound;
-			const sendingRecords = records.filter((r) => r.kind === 'dkim' || r.kind === 'spf');
-			step.records = sendingRecords.map((r) => r.dns);
+				const sendingRecords = records.filter((r) => r.kind === 'dkim' || r.kind === 'spf');
+				step.records = sendingRecords.map((r) => r.dns);
 				step.reference = remote.id;
 				if (remote.capabilities?.sending === 'enabled') {
-				const required = sendingRecords.filter((r) => r.dns.type !== 'CNAME');
-				const recordsVerified = required.some((r) => r.kind === 'dkim') && required.some((r) => r.kind === 'spf') && required.every((r) => r.status === 'verified');
-				if (!recordsVerified) { step.state = sendingRecords.length ? 'dns' : 'manual'; step.reason = sendingRecords.length ? 'resendDnsOut' : 'resendManualOut'; }
+					const dkim = sendingRecords.filter((r) => r.kind === 'dkim');
+					const spf = sendingRecords.filter((r) => r.kind === 'spf');
+					const legacy = spf.filter((r) => r.dns.type !== 'CNAME');
+					const cname = spf.filter((r) => r.dns.type === 'CNAME');
+					const spfVerified = legacy.length ? legacy.some((r) => r.dns.type === 'MX') && legacy.some((r) => r.dns.type === 'TXT') &&
+						legacy.every((r) => r.status === 'verified') : cname.length > 0 && cname.every((r) => r.status === 'verified');
+					const recordsVerified = spfVerified && dkim.length > 0 && dkim.every((r) => r.status === 'verified');
+					if (!recordsVerified) { step.state = sendingRecords.length ? 'dns' : 'manual'; step.reason = sendingRecords.length ? 'resendDnsOut' : 'resendManualOut'; }
 					else if (env.RESEND_API_KEY) {
 						const runtime = env.RESEND_API_KEY === readKey ? remote : await createResendClient(env.RESEND_API_KEY).getDomain(remote.id).catch(() => null);
 						if (runtime?.id === remote.id && runtime.name?.toLowerCase() === name) { step.state = 'done'; step.reason = 'resendReadyOut'; }

@@ -93,7 +93,6 @@ export async function handleCloudflareInbound(
 		return;
 	}
 
-	const files = readCloudflareFiles(parsed.attachments);
 	const emailId = await insertEmail(env.DB, {
 		userId: route.userId,
 		direction: 'inbound',
@@ -111,11 +110,11 @@ export async function handleCloudflareInbound(
 		addressId: route.addressId,
 		providerId,
 		transport: 'cloudflare',
-		inboundDelivery: { key, revision: destination.revision, bucket: env.ATTACHMENTS, files }
+		inboundDelivery: { key, revision: destination.revision }
 	});
 	if (!emailId) return;
 
-	const storedAttachments = files.map((file) => ({ filename: file.filename, sizeBytes: file.bytes.byteLength, contentType: file.type, bytes: file.bytes }));
+	const storedAttachments = await storeInboundAttachments(env, emailId, parsed.attachments);
 	scheduleInboundClassification(env, {
 		emailId,
 		userId: route.userId,

@@ -84,6 +84,7 @@
 		"deliveryTest": "Tester la livraison",
 		"deliveryManual": "Depuis une boîte externe que vous contrôlez, envoyez un e-mail à une adresse Quickinbox et confirmez sa réception. Envoyez ensuite depuis Quickinbox et vérifiez la boîte externe. Testez les deux sens séparément.",
 		"previousProvider": "Fournisseur actuel",
+		"pinOutbound": "Fournisseur d’envoi à conserver",
 		"changeReceiving": "Changer le fournisseur de réception",
 		"changeSending": "Changer le fournisseur d’envoi",
 		"switchPreview": "{direction} : {from} → {to}. Quickinbox conserve le fournisseur actuel jusqu’à votre approbation séparée.",

@@ -19,7 +19,7 @@
 	let inbound = $state<EmailProviderKind>('resend');
 	let outbound = $state<EmailProviderKind>('resend');
 	let split = $state(false);
-	let discovered = $state<SetupInspection | null>(null);
+	let discovered = $state<{ view: SetupInspection; selection: { name: string; inbound: EmailProviderKind; outbound: EmailProviderKind } } | null>(null);
 	let selected = $state<string | null>(null);
 	let view = $state<SetupInspection | null>(null);
 	let pendingChange = $state<{ direction: Direction; provider: EmailProviderKind } | null>(null);
@@ -68,13 +68,13 @@
 	async function saveDomain(event: SubmitEvent) {
 		event.preventDefault();
 		await act(async () => {
-			const body = { name: hostname, inbound, outbound: split ? outbound : inbound };
 			if (!discovered) {
-				const data = await request({ intent: 'discover', ...body });
-				discovered = data.view;
+				const selection = { name: hostname, inbound, outbound: split ? outbound : inbound };
+				const { view } = await request({ intent: 'discover', ...selection }) as { view: SetupInspection };
+				discovered = { view, selection: { ...selection, name: view.name } };
 				return;
 			}
-			const data = await request({ intent: 'add', ...body });
+			const data = await request({ intent: 'add', ...discovered.selection });
 			const id = data.domain.id;
 			dialog.close();
 			selected = id; pendingChange = null; view = null;
@@ -86,6 +86,7 @@
 	async function inspect(id: string, change = pendingChange) {
 		const data = await request({ intent: 'inspect', domainId: id, ...(change ? { change } : {}) });
 		view = change && view ? { ...view, [change.direction]: data.view[change.direction], operations: data.view.operations } : data.view;
+		pendingChange = change;
 		if (!change) await invalidateAll();
 	}
 
@@ -209,7 +210,7 @@
 	<p>{label('subtitle')}</p>
 	{#if !dialogOpen && error}<p class="error" role="alert">{error}</p>{/if}
 	{#if success}<p class="success" role="status">{success}</p>{/if}
-	{#if copied}<p class="success" role="status">{label('copied')}</p>{/if}
+	{#if copied && !dialogOpen}<p class="success" role="status">{label('copied')}</p>{/if}
 	{#if domain}
 		<div class="line detail">
 			<div>
@@ -252,7 +253,6 @@
 							{#each directions as direction}
 								<button class="btn-ghost" type="button" disabled={busy} onclick={() => act(async () => {
 									const next = { direction, provider: displayProvider(domain!, direction) === 'resend' ? 'cloudflare' : 'resend' } as const;
-									pendingChange = next;
 									await inspect(domain!.id, next);
 								})}>{label(direction === 'inbound' ? 'changeReceiving' : 'changeSending')}</button>
 							{/each}
@@ -302,23 +302,24 @@
 	{#if stage === 'add'}
 		<form onsubmit={saveDomain}>
 			{#if discovered}
-				<p>{label('discoveryComplete', { domain: discovered.name })}</p>
-				{@render directionsPanel(discovered, false)}
+				<p>{label('discoveryComplete', { domain: discovered.selection.name })}</p>
+				{@render directionsPanel(discovered.view, false)}
+				{#if copied}<p class="success" role="status">{label('copied')}</p>{/if}
 			{:else}
 				<p>{label('addHint')}</p>
-				<label><small>{label('hostname')}</small><input class="input" type="text" required maxlength="253" spellcheck="false" placeholder="example.com" bind:value={hostname} /></label>
+				<label><small>{label('hostname')}</small><input class="input" type="text" required maxlength="253" spellcheck="false" placeholder="example.com" bind:value={hostname} disabled={busy} /></label>
 				<label><small>{label('primaryProvider')}</small>
-					<select bind:value={inbound} onchange={() => { if (!split) outbound = inbound; }}>
+					<select bind:value={inbound} disabled={busy} onchange={() => { if (!split) outbound = inbound; }}>
 						{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}
 					</select>
 				</label>
-				<label class="toggle"><input type="checkbox" bind:checked={split} onchange={() => { outbound = inbound === 'resend' ? 'cloudflare' : 'resend'; }} /> {label('split')}</label>
+				<label class="toggle"><input type="checkbox" bind:checked={split} disabled={busy} onchange={() => { outbound = inbound === 'resend' ? 'cloudflare' : 'resend'; }} /> {label('split')}</label>
 				{#if split}<label><small>{label('sendingProvider')}</small>
-					<select bind:value={outbound}>{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}</select>
+					<select bind:value={outbound} disabled={busy}>{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}</select>
 				</label>{/if}
 			{/if}
 			<div class="actions footer">
-				<button class="btn-ghost" type="button" disabled={busy} onclick={() => { if (discovered) discovered = null; else dialog.close(); }}>{t(discovered ? 'common.back' : 'common.cancel')}</button>
+				<button class="btn-ghost" type="button" disabled={busy} onclick={() => { if (discovered) { discovered = null; copied = ''; error = ''; } else dialog.close(); }}>{t(discovered ? 'common.back' : 'common.cancel')}</button>
 				<button class="btn-primary" type="submit" disabled={busy}>{label(busy ? 'checking' : discovered ? 'saveSetup' : 'checkFirst')}</button>
 			</div>
 		</form>
@@ -329,6 +330,7 @@
 		<div class="destinations">
 			{#if op.previousProvider}<div><strong>{label('previousProvider')}</strong><span>{providerName(op.previousProvider)}</span></div>{/if}
 			{#if op.provider}<div><strong>{label('primaryProvider')}</strong><span>{providerName(op.provider)}</span></div>{/if}
+			{#if op.pinOutbound}<div><strong>{label('pinOutbound')}</strong><span>{providerName(op.pinOutbound)}</span></div>{/if}
 			{#if op.account}<div><strong>{label('accountTarget')}</strong><span>{op.account}</span></div>{/if}
 			{#if op.zone}<div><strong>{label('zone')}</strong><span>{op.zone}</span></div>{/if}
 			{#if op.resource}<div><strong>{label('resource')}</strong><span>{op.resource}</span></div>{/if}

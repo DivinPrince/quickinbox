@@ -4,6 +4,7 @@ import { getUserById } from '$lib/server/auth';
 import { applyApproval, DomainSetupError, previewApproval, setupActions, setupView } from '$lib/server/domain-approvals';
 import { normalizeHostname } from '$lib/server/domain-hostname';
 import { importLegacyDomains, previewLegacyDomains } from '$lib/server/domain-import';
+import { activeApproval, recoverExpiredApprovals } from '$lib/server/domain-approval-leases';
 import { addManagedDomain, getDomain, getDomainByName, setCatchallUser } from '$lib/server/domains';
 
 const provider = z.enum(['cloudflare', 'resend']);
@@ -66,14 +67,16 @@ export const POST: RequestHandler = async ({ platform, locals, request, url }) =
 			case 'inspect': {
 				const view = await setupView(env, domain, data.change);
 				if (!data.change && !domain.disconnected_at) {
-					await db.prepare(`UPDATE domains SET
+					await recoverExpiredApprovals(db, domain.id);
+					const synced = await db.prepare(`UPDATE domains SET
 						receiving_enabled = MAX(receiving_enabled, ?), sending_enabled = MAX(sending_enabled, ?),
 						inbound_ref = CASE WHEN ? AND inbound_provider IS NOT NULL THEN ? ELSE inbound_ref END,
 						outbound_ref = CASE WHEN ? AND outbound_provider IS NOT NULL THEN ? ELSE outbound_ref END, synced_at = datetime('now')
-						WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL
-						AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND state = 'running')`)
+						WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL AND inbound_ref IS ? AND outbound_ref IS ?
+						AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 						.bind(Number(view.inbound.state === 'done'), Number(view.outbound.state === 'done'), Number(view.inbound.state === 'done'), view.inbound.reference,
-							Number(view.outbound.state === 'done'), view.outbound.reference, domain.id, domain.routing_revision).run();
+							Number(view.outbound.state === 'done'), view.outbound.reference, domain.id, domain.routing_revision, domain.inbound_ref, domain.outbound_ref).run();
+					if (!synced.meta.changes) return json({ error: 'planChanged' }, { status: 409 });
 				}
 				return json({ view });
 			}

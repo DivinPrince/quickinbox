@@ -4,6 +4,7 @@ import { parseMailboxSignature } from '$lib/email-signature';
 import type { ProviderDomain } from './email-provider';
 import { domainOf, parseEmailAddresses } from './email-address';
 import { chunkIds } from './d1-chunks';
+import { activeApproval, recoverExpiredApprovals } from './domain-approval-leases';
 
 type DomainRow = {
 	id: string;
@@ -142,9 +143,10 @@ export async function setCatchallUser(
 	domainId: string,
 	userId: string | null
 ): Promise<boolean> {
+	await recoverExpiredApprovals(db, domainId);
 	const result = await db
 		.prepare(`UPDATE domains SET catchall_user_id = ? WHERE id = ? AND disconnected_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND state = 'running')`)
+			AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 		.bind(userId, domainId)
 		.run();
 	return !!result.meta.changes;

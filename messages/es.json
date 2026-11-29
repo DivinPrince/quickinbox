@@ -84,6 +84,7 @@
 		"deliveryTest": "Cómo probar la entrega",
 		"deliveryManual": "Envía desde un buzón externo que controles a Quickinbox y confirma que llega. Después envía desde Quickinbox y confirma que el buzón externo lo recibe. Prueba cada sentido por separado.",
 		"previousProvider": "Proveedor actual",
+		"pinOutbound": "Proveedor de envío que se mantendrá",
 		"changeReceiving": "Cambiar proveedor de recepción",
 		"changeSending": "Cambiar proveedor de envío",
 		"switchPreview": "{direction}: {from} → {to}. Quickinbox mantiene el proveedor actual hasta que apruebes el cambio por separado.",

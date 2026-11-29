@@ -3,6 +3,7 @@ import { getEmailProviderKind } from './context';
 import { legacyInboundProvider, listDomains } from './domains';
 import { parseMailDomains } from './email-provider';
 import { normalizeHostname } from './domain-hostname';
+import { activeApproval, recoverExpiredApprovals } from './domain-approval-leases';
 
 export async function previewLegacyDomains(env: App.Platform['env']) {
 	const domains = await listDomains(env.DB, true);
@@ -24,13 +25,14 @@ export async function previewLegacyDomains(env: App.Platform['env']) {
 export async function importLegacyDomains(env: App.Platform['env'], preview: Awaited<ReturnType<typeof previewLegacyDomains>>) {
 	const current = await previewLegacyDomains(env);
 	if (JSON.stringify(preview) !== JSON.stringify(current)) return null;
+	await recoverExpiredApprovals(env.DB);
 	const reviewed = current.rows.filter((row) => !row.conflict);
 	const names = reviewed.map((row) => row.name);
 	const statements = reviewed.map((row) => env.DB.prepare(`UPDATE domains
 		SET inbound_provider = ?, outbound_provider = ?, inbound_ref = ?, outbound_ref = ?, outbound_active = 1,
 		 routing_revision = routing_revision + 1
 		WHERE id = ? AND routing_revision = ? AND inbound_provider IS NULL AND disconnected_at IS NULL
-		AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND state = 'running')`)
+		AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 		.bind(row.inbound, row.outbound, row.inboundRef, row.outboundRef, row.id, row.revision));
 	for (const { name, eligible } of current.discovery) {
 		if (!eligible) continue;

@@ -138,6 +138,16 @@ export async function insertEmail(
 			submitted = false;
 			if (await hasInboundDelivery(db, delivery.key)) return '';
 			throw new Error('Receiving configuration changed during delivery; retry');
+		} catch (error) {
+			if (submitted) {
+				const outcome = await db.prepare('SELECT EXISTS (SELECT 1 FROM emails WHERE id = ?) AS committed')
+					.bind(id).first<{ committed: number }>().catch(() => null);
+				if (outcome?.committed) return id;
+				const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+				if (cause instanceof Error && (/\bSQLITE_CONSTRAINT(?:\b|_)/.test(cause.message) ||
+					('code' in cause && String(cause.code).startsWith('SQLITE_CONSTRAINT')))) submitted = false;
+			}
+			throw error;
 		} finally {
 			if (!submitted && staged.length) await Promise.allSettled(staged.map((part) => delivery.bucket!.delete(part.storageKey)));
 		}

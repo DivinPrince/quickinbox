@@ -412,6 +412,220 @@ test('Resend discovery traverses domain, webhook and API-key pages and refuses a
 	} finally { globalThis.fetch = before; }
 });
 
+test('Cloudflare saves the body first, skips a failed attachment and does not duplicate on replay', async () => {
+	const { db, env, sqlite } = fixture();
+	const domain = (await addManagedDomain(db, 'cloud.invalid', 'cloudflare', 'resend'))!;
+	await createAddress(db, { userId: owner, domainId: domain.id, localPart: 'inbox' });
+	let attempts = 0;
+	env.ATTACHMENTS = { put: async () => {
+		assert.deepEqual(sqlite.query('SELECT body_text FROM emails').all(), [{ body_text: 'Regular body\n' }]);
+		if (++attempts === 1) throw new Error('fixture R2 failure');
+	} } as unknown as R2Bucket;
+	const raw = [
+		'From: sender@outside.invalid', 'To: inbox@cloud.invalid', 'Subject: Multipart', 'Message-ID: <one@outside.invalid>',
+		'MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="part"', '',
+		'--part', 'Content-Type: text/plain', '', 'Regular body',
+		'--part', 'Content-Type: text/plain', 'Content-Disposition: attachment; filename="bad.txt"', '', 'Bad file',
+		'--part', 'Content-Type: text/plain', 'Content-Disposition: attachment; filename="good.txt"', '', 'Good file', '--part--', ''
+	].join('\r\n');
+	const smtp = () => ({ from: 'sender@outside.invalid', to: 'inbox@cloud.invalid', headers: new Headers(),
+		raw: new Response(raw).body!, setReject: (reason: string) => assert.fail(reason) });
+	await handleCloudflareInbound(smtp(), env);
+	await handleCloudflareInbound(smtp(), env);
+	assert.equal(attempts, 2);
+	assert.deepEqual(sqlite.query('SELECT body_text FROM emails').all(), [{ body_text: 'Regular body\n' }]);
+	assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments').all(), [{ filename: 'good.txt' }]);
+});
+
+test('inbound attachment staging cleans a rejected D1 transaction but preserves uncertain or committed objects', async () => {
+	const { db, sqlite } = fixture();
+	const domain = (await addManagedDomain(db, 'resend.invalid', 'resend', 'resend'))!;
+	const files = [{ filename: 'receipt.txt', type: 'text/plain', bytes: Uint8Array.of(1) }];
+	const objects = new Set<string>();
+	const bucket = { put: async (key: string) => objects.add(key), delete: async (key: string) => objects.delete(key) } as unknown as R2Bucket;
+	const deliver = (database: typeof db, key: string) => insertEmail(database, { userId: owner, direction: 'inbound', from: 's@outside.invalid',
+		to: 'inbox@resend.invalid', subject: 'Hello', domainId: domain.id, transport: 'resend',
+		inboundDelivery: { key, revision: domain.routing_revision, bucket, files } });
+	sqlite.exec(`CREATE TRIGGER reject_attachment BEFORE INSERT ON email_attachments BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END`);
+	await assert.rejects(deliver(db, 'rolled-back'), /fixture rollback/);
+	assert.equal(objects.size, 0);
+	assert.deepEqual(sqlite.query('SELECT id FROM emails').all(), []);
+	sqlite.exec('DROP TRIGGER reject_attachment');
+	const batch = db.batch.bind(db);
+	db.batch = async () => { throw new Error('outcome unknown'); };
+	await assert.rejects(deliver(db, 'ambiguous'), /outcome unknown/);
+	assert.equal(objects.size, 1);
+	db.batch = async (statements) => { await batch(statements); throw new Error('response lost'); };
+	const committed = await deliver(db, 'committed');
+	assert.equal(objects.size, 2);
+	assert.deepEqual(sqlite.query('SELECT email_id FROM email_attachments').all(), [{ email_id: committed }]);
+});
+
+test('Resend waits for an accepted send, stores its provider ID and replays without resending', async () => {
+	const { db, env, platform, sqlite } = fixture();
+	resendEnv(env);
+	const domain = (await addManagedDomain(db, 'outgoing.invalid', 'cloudflare', 'resend'))!;
+	const from = await createAddress(db, { userId: owner, domainId: domain.id, localPart: 'ada' });
+	sqlite.query('UPDATE domains SET outbound_active = 1 WHERE id = ?').run(domain.id);
+	const previous = globalThis.fetch;
+	let deliveries = 0;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		assert.equal(String(input), 'https://api.resend.com/emails');
+		assert.equal(init?.method, 'POST');
+		assert.ok(new Headers(init?.headers).get('Idempotency-Key'));
+		deliveries++;
+		if (init?.signal) throw new Error('fixture: would lose the accepted response to the app deadline');
+		await Promise.resolve();
+		return Response.json({ id: 'accepted-provider-id' });
+	}) as typeof fetch;
+	try {
+		const compose = { fromAddressId: from.id, to: 'outside@example.invalid', subject: 'Sent', text: 'Accepted body', idempotencyKey: 'fixture-key' };
+		const first = await sendAndStore(env, outboundProviderFor(platform), admin, compose);
+		const replay = await sendAndStore(env, outboundProviderFor(platform), admin, compose);
+		assert.equal(first.providerId, 'accepted-provider-id');
+		assert.equal(replay.emailId, first.emailId);
+		assert.equal(replay.providerId, first.providerId);
+		assert.equal(deliveries, 1);
+		assert.deepEqual(sqlite.query('SELECT direction, provider_id, body_text FROM emails').all(), [{ direction: 'outbound', provider_id: first.providerId, body_text: 'Accepted body' }]);
+	} finally { globalThis.fetch = previous; }
+});
+
+test('Resend sending accepts verified CNAME-only and legacy SPF, but requires each active record', async () => {
+	const { db, env } = fixture();
+	resendEnv(env);
+	const domain = (await addManagedDomain(db, 'outgoing.invalid', 'cloudflare', 'resend'))!;
+	const [mx, txt, dkim] = records.map((record) => ({ ...record, status: 'verified' }));
+	const first = { ...txt, type: 'CNAME', value: 'sending.provider.invalid' };
+	const second = { ...first, name: 'rsend', value: 'return.provider.invalid' };
+	const remote = { id: 'provider-domain', name: domain.name, created_at: '', region: 'us-east-1', status: 'verified',
+		capabilities: { sending: 'enabled', receiving: 'disabled' }, records: [first, dkim] } satisfies ResendDomain;
+	const upstream = mockProviders({ name: domain.name, resend: remote });
+	try {
+		for (const [list, state] of [
+			[[first, dkim], 'done'], [[first, second, dkim], 'done'], [[first, { ...second, status: 'pending' }, dkim], 'dns'],
+			[[mx, txt, dkim], 'done'], [[mx, { ...txt, status: 'pending' }, dkim], 'dns'], [[txt, dkim], 'dns']
+		] as const) {
+			remote.records = [...list];
+			const view = await setupView(env, domain);
+			assert.equal(view.outbound.state, state);
+			assert.equal(view.operations.some((op) => op.action === 'activate-outbound'), state === 'done');
+		}
+	} finally { upstream.restore(); }
+});
+
+test('concurrent inspections cannot replace either reference pinned by the first successful check', async () => {
+	const { db, env } = fixture();
+	resendEnv(env);
+	const domain = (await addManagedDomain(db, 'mail.invalid', 'resend', 'resend'))!;
+	const previous = globalThis.fetch;
+	const started = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const mx = { record: 'MX', name: domain.name, value: 'mx.mail.invalid', type: 'MX', priority: 10, ttl: 'Auto', status: 'verified' };
+	let inspected = 0;
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input));
+		if (url.hostname === 'cloudflare-dns.com') return Response.json({ Status: 0, Answer: url.searchParams.get('type') === 'MX' ? [{ name: domain.name, data: '10 mx.mail.invalid.', type: 15 }] : [] });
+		if (url.pathname === '/domains') {
+			const id = ++inspected === 1 ? 'old-account' : 'new-account';
+			if (id === 'old-account') { started.resolve(); await release.promise; }
+			return Response.json({ data: [{ id, name: domain.name }], has_more: false });
+		}
+		if (url.pathname.startsWith('/domains/')) return Response.json({ id: url.pathname.split('/').at(-1), name: domain.name,
+			capabilities: { sending: 'enabled', receiving: 'enabled' }, records: [...records.map((r) => ({ ...r, status: 'verified' })), mx] });
+		if (url.pathname === '/api-keys') return Response.json({ data: [], has_more: false });
+	if (url.pathname === '/webhooks') return Response.json({ data: [{ id: 'fixture-webhook', endpoint: `${appUrl}/api/webhooks/resend`, status: 'enabled', events: ['email.received'] }], has_more: false });
+		throw new Error(`Unexpected fixture request: ${url.pathname}`);
+	}) as typeof fetch;
+	try {
+		const inspect = { intent: 'inspect', domainId: domain.id };
+		const stale = route(env, inspect);
+		await started.promise;
+		assert.equal((await route(env, inspect)).status, 200);
+		release.resolve();
+		assert.equal((await stale).status, 409);
+		const fresh = (await getDomain(db, domain.id))!;
+		assert.deepEqual([fresh.inbound_ref, fresh.outbound_ref, fresh.routing_revision], ['new-account', 'new-account', domain.routing_revision]);
+	} finally { release.resolve(); globalThis.fetch = previous; }
+});
+
+test('legacy inbound adoption reviews the outbound pin, rejects default drift and preserves an existing pin', async () => {
+	const { db, env, sqlite } = fixture();
+	resendEnv(env);
+	sqlite.exec(`INSERT INTO domains(id, name, receiving_enabled) VALUES ('provider-legacy', 'legacy.invalid', 1)`);
+	const domain = (await getDomain(db, 'provider-legacy'))!;
+	const options = { name: domain.name, mx: ['10 mx.resend.invalid.'], resend: { id: domain.id, name: domain.name, created_at: '', region: 'us-east-1', status: 'verified',
+		capabilities: { sending: 'disabled', receiving: 'enabled' }, records: [{ record: 'MX', name: domain.name, value: 'mx.resend.invalid', type: 'MX', priority: 10, ttl: 'Auto', status: 'verified' }] } satisfies ResendDomain };
+	const upstream = mockProviders(options);
+	try {
+		const action = { action: 'adopt-legacy' } as const;
+		const initial = await previewApproval(env, domain, owner, action);
+		assert.equal(initial.operation.pinOutbound, 'resend');
+		env.EMAIL_PROVIDER = 'cloudflare';
+		await assert.rejects(applyApproval(env, domain, owner, initial.id, session), /planChanged/);
+		assert.equal((await getDomain(db, domain.id))?.outbound_provider, null);
+		const review = await previewApproval(env, domain, owner, action);
+		assert.equal(review.operation.pinOutbound, 'cloudflare');
+		await applyApproval(env, domain, owner, review.id, session);
+		assert.equal((await getDomain(db, domain.id))?.outbound_provider, 'cloudflare');
+		sqlite.query('UPDATE domains SET inbound_provider = NULL, outbound_ref = ? WHERE id = ?').run('existing-outbound', domain.id);
+		const partiallyPinned = (await getDomain(db, domain.id))!;
+		assert.equal((await previewApproval(env, partiallyPinned, owner, action)).operation.pinOutbound, undefined);
+		const switched = await previewApproval(env, partiallyPinned, owner, { action: 'switch-inbound', direction: 'inbound', provider: 'resend' });
+		assert.equal(switched.operation.pinOutbound, undefined);
+		await applyApproval(env, partiallyPinned, owner, switched.id, session);
+		assert.equal((await getDomain(db, domain.id))?.outbound_ref, 'existing-outbound');
+	} finally { upstream.restore(); }
+});
+
+test('catch-all, import and recheck recover expired leases and protect live and uncertain leases', async () => {
+	const { db, env, sqlite } = fixture();
+	const managed = (await addManagedDomain(db, 'managed.invalid', 'cloudflare', 'resend'))!;
+	sqlite.exec(`INSERT INTO domains(id, name) VALUES ('legacy-resend', 'legacy.invalid')`);
+	const lease = sqlite.query(`INSERT INTO domain_approvals(id, domain_id, admin_id, plan, fingerprint, state, expires_at) VALUES (?, ?, ?, '{}', '', 'running', ?)`);
+	lease.run('managed', managed.id, owner, Date.now() + 60_000);
+	lease.run('legacy', 'legacy-resend', owner, Date.now() - 2_000);
+	const upstream = mockProviders({ name: managed.name });
+	try {
+		const recheck = { intent: 'inspect', domainId: managed.id };
+		assert.equal(await setCatchallUser(db, managed.id, owner), false);
+		assert.equal((await route(env, recheck)).status, 409);
+		const legacy = await previewLegacyDomains(env);
+		assert.deepEqual(await importLegacyDomains(env, legacy), { applied: [], skipped: ['legacy.invalid'] });
+		assert.deepEqual(sqlite.query('SELECT id,state FROM domain_approvals ORDER BY id').all(), [{ id: 'legacy', state: 'uncertain' }, { id: 'managed', state: 'running' }]);
+		sqlite.query('UPDATE domain_approvals SET expires_at = ?').run(Date.now() - 60_000);
+		assert.equal((await route(env, recheck)).status, 200);
+		assert.equal(await setCatchallUser(db, managed.id, owner), true);
+		assert.ok((await getDomain(db, managed.id))?.synced_at);
+		assert.deepEqual(await importLegacyDomains(env, legacy), { applied: ['legacy.invalid'], skipped: [] });
+	} finally { upstream.restore(); }
+});
+
+test('approval expiration is checked by D1 when claiming, after lease recovery and queued work', async () => {
+	const { db, env, sqlite } = fixture();
+	const domain = (await addManagedDomain(db, 'managed.invalid', 'cloudflare', 'resend'))!;
+	const approval = await previewApproval(env, domain, owner, { action: 'disconnect' });
+	const prepare = db.prepare.bind(db);
+	let recovered = false;
+	let claimed = false;
+	db.prepare = (sql) => {
+		const statement = prepare(sql);
+		if (sql.includes("SET state = 'uncertain', expires_at = expires_at +")) recovered = true;
+		if (sql.includes("SET state = 'running'")) {
+			assert.ok(recovered);
+			const run = statement.run.bind(statement);
+			statement.run = async () => {
+				claimed = true;
+				sqlite.query(`UPDATE domain_approvals SET expires_at = CAST(unixepoch('subsec') * 1000 AS INTEGER) - 1 WHERE id = ?`).run(approval.id);
+				return run();
+			};
+		}
+		return statement;
+	};
+	await assert.rejects(applyApproval(env, domain, owner, approval.id, session), /planChanged/);
+	assert.ok(claimed);
+	assert.equal((await getDomain(db, domain.id))?.disconnected_at, null);
+});
+
 test('an outbound-only manual switch does not claim verified sending or invent an inbound conflict', async () => {
 	const { db, env } = fixture();
 	resendEnv(env);

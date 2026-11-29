@@ -84,6 +84,7 @@
 		"deliveryTest": "How to test delivery",
 		"deliveryManual": "Use a mailbox you control outside this domain. Send a message to a Quickinbox address and confirm it reaches the expected inbox; then send from that Quickinbox address and confirm the external inbox receives it. Test each direction separately.",
 		"previousProvider": "Current provider",
+		"pinOutbound": "Sending provider to keep",
 		"changeReceiving": "Change receiving provider",
 		"changeSending": "Change sending provider",
 		"switchPreview": "{direction}: {from} → {to}. Quickinbox keeps the current provider until you separately approve the switch.",
