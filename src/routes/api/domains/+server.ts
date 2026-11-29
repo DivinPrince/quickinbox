@@ -7,3 +7,5 @@ export const GET: RequestHandler = async ({ locals, platform }) => {
 	if (!db || !locals.user) return json({ error: 'Unauthorized' }, { status: 401 });
 	return json({ connected: await listDomains(db), available: [], providerConfigured: true, providerKind: safeEmailProviderKind(platform) });
 };
+
+export const POST: RequestHandler = async () => json({ error: 'Domain changes now require an admin browser session. Open Admin → Domains.' }, { status: 410 });

@@ -47,11 +47,11 @@ Admin:
   quickinbox users delete <id>
   quickinbox users passwd <id-or-email> --password <pw>
   quickinbox domains list
-  quickinbox domains connect <id>
-  quickinbox domains disconnect <id>
   quickinbox addresses list [--all]
   quickinbox addresses create --local <part> --domain <id> [--user <id>]
   quickinbox unrouted
+
+  To add or disconnect domains, sign into Quickinbox and open Admin → Domains.
 
 MCP:
   quickinbox mcp
@@ -465,7 +465,7 @@ async function run(argv: string[]): Promise<number> {
 		case 'users':
 			return usersCommand(sub, rest, flags, json);
 		case 'domains':
-			return domainsCommand(sub, rest, flags, json);
+			return domainsCommand(sub, flags, json);
 		case 'addresses':
 			return addressesCommand(sub, rest, flags, json);
 		case 'unrouted': {
@@ -619,11 +619,10 @@ async function usersCommand(sub: string | undefined, rest: string[], flags: Flag
 	}
 }
 
-async function domainsCommand(sub: string | undefined, rest: string[], flags: Flags, json: boolean): Promise<number> {
-	const client = await clientFromConfig(flags);
-
+async function domainsCommand(sub: string | undefined, flags: Flags, json: boolean): Promise<number> {
 	switch (sub) {
 		case 'list': {
+			const client = await clientFromConfig(flags);
 			const data = await client.listDomains();
 			if (json) printJson(data);
 			else {
@@ -642,22 +641,11 @@ async function domainsCommand(sub: string | undefined, rest: string[], flags: Fl
 			}
 			return 0;
 		}
-		case 'connect': {
-			const id = rest[0];
-			if (!id) throw new Error('domains connect requires a domain id');
-			await client.connectDomain(id);
-			console.log(`Connected ${id}`);
-			return 0;
-		}
-		case 'disconnect': {
-			const id = rest[0];
-			if (!id) throw new Error('domains disconnect requires a domain id');
-			await client.disconnectDomain(id);
-			console.log(`Disconnected ${id}`);
-			return 0;
-		}
+		case 'connect':
+		case 'disconnect':
+			throw new Error('Domain changes now require an admin browser session. Sign into Quickinbox and open Admin → Domains.');
 		default:
-			throw new Error('domains commands: list, connect, disconnect');
+			throw new Error('domains command: list');
 	}
 }
 

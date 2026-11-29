@@ -85,7 +85,8 @@
 
 	async function inspect(id: string, change = pendingChange) {
 		const data = await request({ intent: 'inspect', domainId: id, ...(change ? { change } : {}) });
-		view = data.view;
+		view = change && view ? { ...view, [change.direction]: data.view[change.direction], operations: data.view.operations } : data.view;
+		if (!change) await invalidateAll();
 	}
 
 	async function openDomain(id: string) {

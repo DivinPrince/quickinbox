@@ -144,6 +144,26 @@ export function createResendClient(apiKey: string) {
 		return parsed as T;
 	}
 
+	async function list<T extends { id: string }>(path: string): Promise<T[]> {
+		const items: T[] = [];
+		const seen = new Set<string>();
+		let after: string | undefined;
+		for (let page = 0; page < 20; page++) {
+			const query = new URLSearchParams({ limit: '100', ...(after ? { after } : {}) });
+			const result = await request<ListResponse<T>>(`${path}?${query}`);
+			if (!Array.isArray(result?.data) || typeof result.has_more !== 'boolean') break;
+			for (const item of result.data) {
+				if (!item?.id || seen.has(item.id)) throw new ResendError(502, 'repeated_cursor', 'Resend returned overlapping list pages');
+				seen.add(item.id);
+				items.push(item);
+			}
+			if (!result.has_more) return items;
+			after = result.data.at(-1)?.id;
+			if (!after) break;
+		}
+		throw new ResendError(502, 'incomplete_list', 'Resend returned an incomplete list');
+	}
+
 	return {
 		/** POST /emails — https://resend.com/docs/api-reference/emails/send-email */
 		async send(payload: SendEmailPayload, idempotencyKey?: string): Promise<{ id: string }> {
@@ -156,9 +176,7 @@ export function createResendClient(apiKey: string) {
 
 		/** GET /domains — used by onboarding to show what this key can reach. */
 		async listDomains(): Promise<ResendDomain[]> {
-			const result = await request<ListResponse<ResendDomain>>('/domains');
-			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_domains', 'Resend domain discovery was incomplete');
-			return result.data;
+			return list<ResendDomain>('/domains');
 		},
 
 		/** GET /domains/:id — includes the DNS `records` array (SPF/DKIM/MX). */
@@ -181,15 +199,11 @@ export function createResendClient(apiKey: string) {
 		},
 
 		async listWebhooks() {
-			const result = await request<ListResponse<{ id: string; endpoint: string; status: string; events: string[] }>>('/webhooks');
-			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_webhooks', 'Resend webhook discovery was incomplete');
-			return result.data;
+			return list<{ id: string; endpoint: string; status: string; events: string[] }>('/webhooks');
 		},
 
 		async listApiKeys() {
-			const result = await request<ListResponse<{ id: string; name: string }>>('/api-keys');
-			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_keys', 'Resend key discovery was incomplete');
-			return result.data;
+			return list<{ id: string; name: string }>('/api-keys');
 		},
 
 		/** GET /emails/receiving/:id — full inbound message (webhooks carry metadata only). */
@@ -205,7 +219,8 @@ export function createResendClient(apiKey: string) {
 			const result = await request<ListResponse<ReceivedAttachment>>(
 				`/emails/receiving/${encodeURIComponent(id)}/attachments`
 			);
-			return result?.data ?? [];
+			if (!Array.isArray(result?.data)) throw new ResendError(502, 'incomplete_attachments', 'Resend did not return the attachment inventory');
+			return result.data;
 		},
 
 		/** Signed URLs are pre-authenticated — no bearer token here. */

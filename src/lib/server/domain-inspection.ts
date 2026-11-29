@@ -219,7 +219,7 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 		} catch (error) { step.state = denied(error) ? 'permission' : 'unavailable'; }
 	}
 
-	if (dns.mx && dns.mx.length && !result.inbound.records.some((r) => r.type === 'MX') && result.inbound.state !== 'conflict' &&
+	if (relevant('inbound') && dns.mx && dns.mx.length && !result.inbound.records.some((r) => r.type === 'MX') && result.inbound.state !== 'conflict' &&
 		(inbound === 'resend' || dns.mx.some((mx) => !/^route[1-3]\.mx\.cloudflare\.net$/.test(mx.value)))) {
 		result.inbound.state = 'conflict'; result.inbound.reason = 'mxUnknown';
 	}

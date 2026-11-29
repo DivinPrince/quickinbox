@@ -26,6 +26,7 @@ export type SetupOperation = {
 	resource?: string;
 	worker?: string;
 	previousProvider?: EmailProviderKind;
+	verified?: boolean;
 	capabilities?: { sending?: 'enabled' | 'disabled'; receiving?: 'enabled' | 'disabled' };
 	records?: DnsRecord[];
 	current: string[];

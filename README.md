@@ -63,6 +63,9 @@ an environment list, code change, or redeploy once the required runtime
 credentials and bindings are in place. Do not point a hostname's inbound MX at
 both providers.
 
+`quickinbox domains list` remains available. Domain connection and disconnection
+now require an admin browser session; do them in **Admin → Domains**.
+
 |                 | [Resend](https://resend.com)             | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) |
 | --------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
 | Outbound        | Resend API                               | Workers `env.EMAIL.send()`                                                    |

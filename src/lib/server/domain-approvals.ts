@@ -32,7 +32,7 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 			(change.provider === 'resend' ? env.RESEND_API_KEY : env.EMAIL);
 		if ((previousProvider !== change.provider || change.direction === 'inbound' && !domain.inbound_provider) && (step.state === 'done' && step.reference || manualSending)) {
 			view.operations.push({ action: change.direction === 'inbound' ? 'switch-inbound' : 'switch-outbound', direction: change.direction,
-				provider: change.provider, previousProvider, resource: step.reference ?? undefined, current: step.current, proposed: step.proposed, records: step.records });
+				provider: change.provider, previousProvider, resource: step.reference ?? undefined, verified: step.state === 'done', current: step.current, proposed: step.proposed, records: step.records });
 		}
 	} else {
 		view.operations.push({ action: 'disconnect', current: [currentProvider(env, domain, 'inbound'), currentProvider(env, domain, 'outbound')], proposed: [] });
@@ -167,7 +167,7 @@ export async function applyApproval(env: App.Platform['env'], domain: ManagedDom
 				const change = op.action === 'disconnect' ? `disconnected_at = datetime('now')` :
 					op.action === 'reconnect' ? `disconnected_at = NULL` : op.direction === 'inbound' ?
 						`inbound_provider = ?, inbound_ref = ?, receiving_enabled = 1${pinOutbound ? ', outbound_provider = ?, outbound_active = 1' : ''}` :
-						`outbound_provider = ?, outbound_ref = ?, outbound_active = 1, sending_enabled = ${op.resource && op.action !== 'activate-outbound-manual' ? 1 : 0}`;
+						`outbound_provider = ?, outbound_ref = ?, outbound_active = 1, sending_enabled = ${op.action === 'activate-outbound' || op.verified ? 1 : 0}`;
 				const bindings = op.direction ? [op.provider!, op.resource ?? null] : [];
 				if (pinOutbound) bindings.push(currentProvider(env, current, 'outbound'));
 				const [result] = await db.batch([

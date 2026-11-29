@@ -12,7 +12,7 @@ import { normalizeHostname } from './domain-hostname';
 import { claimWebhookEvent, handleResendWebhook } from './inbound';
 import { insertEmail, updateEmailStatusByProviderId } from './mail-store';
 import { sendAndStore } from './outbox';
-import type { ResendClient, ResendDomain } from './resend';
+import { createResendClient, type ResendClient, type ResendDomain } from './resend';
 import { createTestDb, insertTestUser } from './test-db';
 
 const account = 'a'.repeat(32);
@@ -386,4 +386,51 @@ test('Resend retries a failed attachment without acknowledging or duplicating th
 	await handleResendWebhook(event, ingress, client);
 	assert.deepEqual(sqlite.query('SELECT to_addr FROM emails').all(), [{ to_addr: 'blind@resend.invalid' }]);
 	assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments').all(), [{ filename: 'receipt.txt' }]);
+});
+
+test('Resend discovery traverses domain, webhook and API-key pages and refuses a repeating cursor', async () => {
+	const before = globalThis.fetch;
+	const requests: string[] = [];
+	let repeat = false;
+	globalThis.fetch = (async (input: RequestInfo | URL) => {
+		const url = new URL(String(input));
+		assert.equal(url.hostname, 'api.resend.com');
+		assert.equal(url.searchParams.get('limit'), '100');
+		requests.push(url.pathname);
+		const after = url.searchParams.get('after');
+		if (after) assert.equal(after, 'first-page-id');
+		return Response.json({ data: [{ id: after && !repeat ? 'second-page-id' : 'first-page-id' }], has_more: !after || repeat });
+	}) as typeof fetch;
+	try {
+		const client = createResendClient('fictional-key');
+		for (const method of [client.listDomains, client.listWebhooks, client.listApiKeys]) {
+			assert.deepEqual((await method()).map((item) => item.id), ['first-page-id', 'second-page-id']);
+		}
+		assert.deepEqual(requests, ['/domains', '/domains', '/webhooks', '/webhooks', '/api-keys', '/api-keys']);
+		repeat = true;
+		await assert.rejects(client.listDomains(), /overlapping list pages/);
+	} finally { globalThis.fetch = before; }
+});
+
+test('an outbound-only manual switch does not claim verified sending or invent an inbound conflict', async () => {
+	const { db, env } = fixture();
+	resendEnv(env);
+	const name = 'switch.invalid';
+	const domain = (await addManagedDomain(db, name, 'resend', 'cloudflare'))!;
+	const api = mockProviders({ name, mx: ['10 inbound.resend.invalid.'], resend: {
+		id: 'target', name, region: 'us-east-1', created_at: '', status: 'verified', capabilities: { sending: 'enabled' }, records: []
+	} });
+	try {
+		const view = await setupView(env, domain, { direction: 'outbound', provider: 'resend' });
+		assert.notEqual(view.inbound.state, 'conflict');
+		assert.equal(view.outbound.state, 'manual');
+		const approval = await previewApproval(env, domain, owner, { action: 'switch-outbound', direction: 'outbound', provider: 'resend' });
+		assert.equal(approval.operation.resource, 'target');
+		assert.equal(approval.operation.verified, false);
+		await applyApproval(env, domain, owner, approval.id, session);
+		const updated = (await getDomain(db, domain.id))!;
+		assert.equal(updated.outbound_provider, 'resend');
+		assert.equal(updated.sending_enabled, false);
+		assert.equal(updated.outbound_active, 1);
+	} finally { api.restore(); }
 });
