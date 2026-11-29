@@ -7,6 +7,7 @@ import {
 } from './constants';
 import { createSessionToken, hashPassword, hashToken, verifyPassword } from './crypto';
 import type { User } from '$lib/types';
+import { parseTimestamp } from '$lib/utils/timestamp';
 
 type UserRow = {
 	id: string;
@@ -176,9 +177,7 @@ export type AdminDeviceSession = Omit<DeviceSession, 'is_current'> & {
 type DeviceSessionRow = Omit<DeviceSession, 'is_current'>;
 
 function toIsoTimestamp(value: string): string {
-	const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value);
-	const parsed = new Date(hasZone ? value : `${value.replace(' ', 'T')}Z`);
-	return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+	return parseTimestamp(value)?.toISOString() ?? value;
 }
 
 /** Create a long-lived bearer session for a paired mobile device. */
