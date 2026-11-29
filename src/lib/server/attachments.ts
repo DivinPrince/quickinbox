@@ -86,7 +86,18 @@ export async function insertAttachmentBytes(
 	}
 ): Promise<void> {
 	const staged = await stageAttachmentBytes(db, bucket, emailId, input, false);
-	await staged.insert.run();
+	try {
+		await staged.insert.run();
+	} catch (error) {
+		if (isD1ConstraintError(error)) await bucket.delete(staged.storageKey).catch(() => {});
+		throw error;
+	}
+}
+
+export function isD1ConstraintError(error: unknown) {
+	const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+	return cause instanceof Error && (/\bSQLITE_CONSTRAINT(?:\b|_)/.test(cause.message) ||
+		('code' in cause && String(cause.code).startsWith('SQLITE_CONSTRAINT')));
 }
 
 export type InboundFile = {

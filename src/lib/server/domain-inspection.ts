@@ -145,8 +145,8 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 					capabilities: remote ? capabilities : { receiving: 'disabled', sending: 'disabled', ...capabilities },
 					proposed: [...(enableReceive ? result.inbound.proposed : []), ...(enableSend ? [`${name} → Resend`] : [])]
 				});
-			if (remote && steps.some((step) => step.state === 'dns' && step.records.length) && (!requiredMx.length || !mxConflict) &&
-				(remote.status !== 'pending' || records.some((r) => r.status === 'failed'))) {
+				if (remote && steps.some((step) => step.state === 'dns' && step.records.length) && (!receiving || !requiredMx.length || !mxConflict) &&
+					(remote.status !== 'pending' || records.some((r) => r.status === 'failed'))) {
 					operations.push({ action: 'resend-verify', provider: 'resend', account, resource: remote.id, current,
 						proposed: ['Resend'], records: records.map((r) => r.dns) });
 				}

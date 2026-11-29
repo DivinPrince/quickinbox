@@ -221,6 +221,30 @@ test('Resend preview is read-only, tied to the account, admin and domain, and cr
 	} finally { upstream.restore(); }
 });
 
+test('outbound-only Resend verification works with Cloudflare receiving, even with old Resend MX records', async () => {
+	const { env, db } = fixture();
+	resendEnv(env);
+	const domain = (await addManagedDomain(db, 'split.invalid', 'cloudflare', 'resend'))!;
+	const resendMx = { record: 'MX', name: domain.name, value: 'mx.resend.invalid', type: 'MX', priority: 10, ttl: 'Auto', status: 'verified' };
+	const upstream = mockProviders({ name: domain.name, mx: ['10 route1.mx.cloudflare.net.'], resend: {
+		id: 'resend-split', name: domain.name, created_at: '', region: 'us-east-1', status: 'not_started',
+		capabilities: { sending: 'enabled', receiving: 'disabled' }, records: [...records, resendMx]
+	} });
+	try {
+		const view = await setupView(env, domain);
+		assert.equal(view.outbound.state, 'dns');
+		assert.ok(view.operations.some((op) => op.action === 'resend-verify'));
+		assert.equal(upstream.writes().length, 0);
+		const approval = await previewApproval(env, domain, owner, { action: 'resend-verify' });
+		await applyApproval(env, domain, owner, approval.id, session);
+		assert.deepEqual(upstream.writes().map(({ method, path }) => [method, path]), [['POST', '/domains/resend-split/verify']]);
+		assert.equal((await getDomain(db, domain.id))?.inbound_provider, 'cloudflare');
+		const receiving = await setupView(env, domain, { direction: 'inbound', provider: 'resend' });
+		assert.equal(receiving.inbound.state, 'conflict');
+		assert.equal(receiving.operations.some((op) => op.action === 'resend-verify'), false);
+	} finally { upstream.restore(); }
+});
+
 test('Cloudflare Routing and DNS writes are individually gated, and MX, SPF, account and target drift block writes', async () => {
 	const { env, db } = fixture();
 	cloudflareEnv(env);

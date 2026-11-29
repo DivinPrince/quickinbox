@@ -23,7 +23,7 @@ import type {
 	ThreadSummary
 } from '$lib/types';
 import { chunkIds } from './d1-chunks';
-import { stageAttachmentBytes, type InboundFile } from './attachments';
+import { isD1ConstraintError, stageAttachmentBytes, type InboundFile } from './attachments';
 
 
 export async function getUserIdByEmail(db: D1Database, email: string): Promise<string | null> {
@@ -143,9 +143,7 @@ export async function insertEmail(
 				const outcome = await db.prepare('SELECT EXISTS (SELECT 1 FROM emails WHERE id = ?) AS committed')
 					.bind(id).first<{ committed: number }>().catch(() => null);
 				if (outcome?.committed) return id;
-				const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
-				if (cause instanceof Error && (/\bSQLITE_CONSTRAINT(?:\b|_)/.test(cause.message) ||
-					('code' in cause && String(cause.code).startsWith('SQLITE_CONSTRAINT')))) submitted = false;
+				if (isD1ConstraintError(error)) submitted = false;
 			}
 			throw error;
 		} finally {
