@@ -23,6 +23,8 @@
 
 	let name = $state('');
 	let localPart = $state('');
+	let email = $state('');
+	let setupLater = $state(false);
 	let password = $state('');
 	let confirm = $state('');
 	let error = $state('');
@@ -61,8 +63,7 @@
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({
-					domainId: chosen?.id,
-					localPart: cleanLocal || suggestion,
+					...(setupLater ? { email } : { domainId: chosen?.id, localPart: cleanLocal || suggestion }),
 					name,
 					password
 				})
@@ -73,7 +74,7 @@
 				return;
 			}
 			// The endpoint signs us in, so go straight to the inbox.
-			window.location.href = body.signedIn ? '/inbox' : '/login';
+			window.location.href = body.signedIn ? setupLater ? '/admin' : '/inbox' : '/login';
 		} catch {
 			error = t('common.networkError');
 		} finally {
@@ -90,7 +91,7 @@
 	title={step === 1 ? t('setup.chooseDomain') : t('setup.createAccount')}
 	subtitle={step === 1
 		? domainPickerSubtitle(data.providerKind)
-		: t('setup.sendReceiveOn', { domain: chosen?.name ?? '' })}
+		: setupLater ? t('domainSetup.bootstrapHint') : t('setup.sendReceiveOn', { domain: chosen?.name ?? '' })}
 	steps={[t('setup.stepDomain'), t('setup.stepAccount')]}
 	current={step}
 	partner={step === 1}
@@ -134,6 +135,9 @@
 				{chosen ? t('setup.continueWith', { name: chosen.name }) : t('common.continue')}
 			</button>
 		{/if}
+		<button class="btn-ghost w-full py-2.5 mt-3" type="button" onclick={() => { setupLater = true; step = 2; error = ''; }}>
+			{t('domainSetup.bootstrapLater')}
+		</button>
 	{:else}
 		<form class="surface-lg details-card" onsubmit={finish}>
 			<label class="field-title" for="name">{t('setup.yourName')}</label>
@@ -146,6 +150,10 @@
 				class="text-input"
 			/>
 
+			{#if setupLater}
+				<label class="field-title mt-4" for="login-email">{t('domainSetup.loginEmail')}</label>
+				<input class="text-input" id="login-email" type="email" bind:value={email} required autocomplete="email" />
+			{:else}
 			<div class="mt-4">
 				<AddressField
 					bind:localPart
@@ -161,6 +169,7 @@
 					address: (cleanLocal || suggestion || 'you') + '@' + (chosen?.name ?? '')
 				})}
 			</p>
+			{/if}
 
 			<label class="field-title mt-4" for="password">{t('auth.password')}</label>
 			<input
@@ -194,7 +203,7 @@
 			{#if error}<p class="error">{error}</p>{/if}
 
 			<div class="actions">
-				<button type="button" class="btn-ghost" onclick={() => (step = 1)}>
+				<button type="button" class="btn-ghost" onclick={() => { step = 1; setupLater = false; }}>
 					<Icon name="arrow-left-line" size={16} /> {t('common.back')}
 				</button>
 				<button type="submit" class="btn-primary flex-1 py-2.5" disabled={submitting}>

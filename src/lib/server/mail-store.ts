@@ -9,6 +9,7 @@ import { labelsForEmails } from './labels';
 import type {
 	ClassificationSource,
 	DeliveryStatus,
+	EmailProviderKind,
 	EmailAttachmentMeta,
 	EmailRow,
 	EmailSummary,
@@ -22,6 +23,7 @@ import type {
 	ThreadSummary
 } from '$lib/types';
 import { chunkIds } from './d1-chunks';
+import { isD1ConstraintError, stageAttachmentBytes, type InboundFile } from './attachments';
 
 
 export async function getUserIdByEmail(db: D1Database, email: string): Promise<string | null> {
@@ -53,6 +55,8 @@ export async function insertEmail(
 		domainId?: string | null;
 		addressId?: string | null;
 		providerId?: string | null;
+		transport?: EmailProviderKind;
+		inboundDelivery?: { key: string; revision: number; bucket?: R2Bucket; files?: InboundFile[] };
 		status?: MailStatus | null;
 		isRead?: boolean;
 		/** Disable fallback grouping when this message must start a conversation. */
@@ -79,14 +83,17 @@ export async function insertEmail(
 		subjectMatch: input.subjectMatch ?? input.status !== 'draft'
 	});
 
-	await db
+	const delivery = input.inboundDelivery;
+	const insert = db
 		.prepare(
 			`INSERT INTO emails (
 				id, user_id, direction, from_addr, from_name, to_addr, cc_addr, bcc_addr, subject,
 				body_text, body_html, message_id, in_reply_to, references_header,
 				reply_to_email_id, thread_id, thread_key,
-				domain_id, address_id, provider_id, status, status_at, is_read
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?)`
+				domain_id, address_id, provider_id, status, status_at, is_read${input.transport ? ', transport' : ''}${delivery ? ', inbound_delivery_key' : ''}
+			) ${delivery ? 'SELECT' : 'VALUES ('} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?${input.transport ? ', ?' : ''}${delivery ? `, ? WHERE EXISTS (
+				SELECT 1 FROM domains WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL
+			) ON CONFLICT(inbound_delivery_key) DO NOTHING` : ')'}`
 		)
 		.bind(
 			id,
@@ -110,9 +117,40 @@ export async function insertEmail(
 			input.addressId ?? null,
 			input.providerId ?? null,
 			input.status ?? null,
-			input.isRead ? 1 : 0
-		)
-		.run();
+			input.isRead ? 1 : 0,
+			...(input.transport ? [input.transport] : []),
+			...(delivery ? [delivery.key, input.domainId ?? null, delivery.revision] : [])
+		);
+	if (delivery) {
+		const staged: Awaited<ReturnType<typeof stageAttachmentBytes>>[] = [];
+		let submitted = false;
+		try {
+			for (const file of delivery.files ?? []) staged.push(await stageAttachmentBytes(db, delivery.bucket!, id, file));
+			submitted = true;
+			const [result] = await db.batch([
+				insert,
+				...staged.map((part) => part.insert),
+				db.prepare(`UPDATE emails SET archived_at = NULL, updated_at = datetime('now')
+					WHERE user_id = ? AND COALESCE(thread_id, id) = ? AND EXISTS (SELECT 1 FROM emails WHERE id = ?)`)
+					.bind(input.userId, threadId, id)
+			]);
+			if (result.meta.changes) return id;
+			submitted = false;
+			if (await hasInboundDelivery(db, delivery.key)) return '';
+			throw new Error('Receiving configuration changed during delivery; retry');
+		} catch (error) {
+			if (submitted) {
+				const outcome = await db.prepare('SELECT EXISTS (SELECT 1 FROM emails WHERE id = ?) AS committed')
+					.bind(id).first<{ committed: number }>().catch(() => null);
+				if (outcome?.committed) return id;
+				if (isD1ConstraintError(error)) submitted = false;
+			}
+			throw error;
+		} finally {
+			if (!submitted && staged.length) await Promise.allSettled(staged.map((part) => delivery.bucket!.delete(part.storageKey)));
+		}
+	}
+	await insert.run();
 
 	// A new inbound reply brings an archived conversation back to the inbox.
 	// Clear the thread-wide archive state after the message is safely stored.
@@ -157,13 +195,18 @@ export async function getThreadKey(db: D1Database, emailId: string): Promise<str
 }
 
 /** Already stored? Resend retries webhooks, so inbound writes must be idempotent. */
+export async function hasInboundDelivery(db: D1Database, key: string): Promise<boolean> {
+	return Boolean(await db.prepare('SELECT 1 FROM emails WHERE inbound_delivery_key = ?').bind(key).first());
+}
+
 export async function emailExistsByProviderId(
 	db: D1Database,
-	providerId: string
+	providerId: string,
+	recipient?: string
 ): Promise<boolean> {
 	const row = await db
-		.prepare('SELECT id FROM emails WHERE provider_id = ?')
-		.bind(providerId)
+		.prepare(`SELECT id FROM emails WHERE provider_id = ? AND direction = 'inbound' AND transport IS NULL${recipient ? ' AND to_addr = ? COLLATE NOCASE' : ''}`)
+		.bind(providerId, ...(recipient ? [recipient] : []))
 		.first<{ id: string }>();
 	return Boolean(row);
 }
@@ -178,7 +221,7 @@ export async function updateEmailStatusByProviderId(
 	await db
 		.prepare(
 			`UPDATE emails SET status = ?, status_at = datetime('now'), status_detail = ?
-			 WHERE provider_id = ?`
+			 WHERE provider_id = ? AND direction = 'outbound' AND (transport = 'resend' OR transport IS NULL)`
 		)
 		.bind(status, detail ?? null, providerId)
 		.run();

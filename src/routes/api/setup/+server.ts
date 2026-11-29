@@ -10,11 +10,21 @@ import { SESSION_DAYS } from '$lib/server/constants';
 import {
 	ConfigError,
 	getEmailProvider,
+	getEmailProviderKind,
 	safeEmailProviderKind,
 	hasProviderConfigured,
 	ProviderError
 } from '$lib/server/context';
-import { createAddress, setCatchallUser, upsertDomain } from '$lib/server/domains';
+import { connectLegacyDomain, createAddress, setCatchallUser } from '$lib/server/domains';
+import { z } from 'zod';
+
+const bootstrap = z.object({
+	domainId: z.string().min(1).max(253).optional(),
+	localPart: z.string().regex(/^[a-z0-9._%+-]{1,64}$/i).optional(),
+	email: z.string().trim().email().max(253).optional(),
+	name: z.string().trim().min(1).max(160),
+	password: z.string().min(8).max(1024)
+}).strict();
 
 export const GET: RequestHandler = async ({ platform }) => {
 	const db = platform?.env.DB;
@@ -38,38 +48,21 @@ export const GET: RequestHandler = async ({ platform }) => {
 export const POST: RequestHandler = async ({ request, cookies, platform, url }) => {
 	const db = platform?.env.DB;
 	if (!db) return json({ error: 'Database unavailable' }, { status: 503 });
+	if (request.headers.get('origin') !== url.origin) return json({ error: 'Forbidden' }, { status: 403 });
 
 	// The whole endpoint is only open while the app is uninitialised.
 	if ((await countUsers(db)) > 0) {
 		return json({ error: 'Setup already completed' }, { status: 400 });
 	}
 
-	const body = (await request.json()) as {
-		domainId?: string;
-		localPart?: string;
-		name?: string;
-		password?: string;
-	};
-
-	if (!body.domainId) {
-		return json({ error: 'Choose a domain first' }, { status: 400 });
-	}
-	if (!body.name?.trim()) {
-		return json({ error: 'Your name is required' }, { status: 400 });
-	}
-	if (!body.localPart?.trim()) {
-		return json({ error: 'Choose an address' }, { status: 400 });
-	}
-	if (!body.password || body.password.length < 8) {
-		return json({ error: 'Password must be at least 8 characters' }, { status: 400 });
-	}
+	const parsed = bootstrap.safeParse(await request.json().catch(() => null));
+	if (!parsed.success || !(parsed.data.email || parsed.data.domainId && parsed.data.localPart)) return json({ error: 'Enter valid account details' }, { status: 400 });
+	const body = parsed.data;
 
 	try {
-		const provider = getEmailProvider(platform);
-		const domain = await upsertDomain(db, await provider.getDomain(body.domainId));
-
-		const localPart = body.localPart.trim().toLowerCase().replace(/@.*$/, '');
-		const address = `${localPart}@${domain.name}`;
+		const remote = body.domainId && !body.email ? await getEmailProvider(platform).getDomain(body.domainId) : null;
+		const localPart = body.localPart?.toLowerCase() ?? '';
+		const address = body.email ?? `${localPart}@${remote!.name}`;
 
 		// The mail address doubles as the login — one identity, not two.
 		const user = await bootstrapAdmin(db, {
@@ -78,11 +71,11 @@ export const POST: RequestHandler = async ({ request, cookies, platform, url }) 
 			password: body.password
 		});
 
-		await createAddress(db, { userId: user.id, domainId: domain.id, localPart });
-
-		// The provider accepts mail for every mailbox on the domain; without a
-		// catch-all anything sent to an unknown address would just pile up unrouted.
-		await setCatchallUser(db, domain.id, user.id);
+		if (remote) {
+			const domain = await connectLegacyDomain(db, remote, getEmailProviderKind(platform));
+			await createAddress(db, { userId: user.id, domainId: domain.id, localPart });
+			await setCatchallUser(db, domain.id, user.id);
+		}
 
 		const session = await login(db, address, body.password);
 		if (session) {

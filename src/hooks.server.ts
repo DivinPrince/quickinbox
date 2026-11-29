@@ -373,7 +373,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// address on it, so send them through onboarding first.
 	const needsOnboarding = event.locals.domains.length === 0 || event.locals.addresses.length === 0;
 
-	if (needsOnboarding && pathname !== '/onboarding') {
+	if (needsOnboarding && pathname !== '/onboarding' && !(event.locals.user.is_admin && pathname.startsWith('/admin'))) {
 		throw redirect(303, '/onboarding');
 	}
 

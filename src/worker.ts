@@ -27,11 +27,6 @@ export default {
 	},
 
 	async email(message: CloudflareInboundMessage, env: Env, ctx: ExecutionContext) {
-		if (env.EMAIL_PROVIDER?.trim().toLowerCase() !== 'cloudflare') {
-			message.setReject('Cloudflare email provider is not enabled');
-			return;
-		}
-
 		const inboundEnv: CloudflareInboundEnv = {
 			DB: env.DB,
 			ATTACHMENTS: env.ATTACHMENTS,
@@ -43,6 +38,7 @@ export default {
 			TELEGRAM_THREAD_ID: env.TELEGRAM_THREAD_ID,
 			APP_URL: env.APP_URL,
 			TYPESAFE_API_KEY: env.TYPESAFE_API_KEY,
+			legacyCloudflare: env.EMAIL_PROVIDER?.trim().toLowerCase() === 'cloudflare',
 			waitUntil: (promise) => ctx.waitUntil(promise)
 		};
 

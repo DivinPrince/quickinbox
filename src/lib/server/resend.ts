@@ -34,7 +34,7 @@ export type ResendDomainRecord = {
 	name: string;
 	type: string;
 	value: string;
-	ttl?: string;
+	ttl?: string | number;
 	status?: string;
 	priority?: number;
 };
@@ -113,9 +113,9 @@ export function createResendClient(apiKey: string) {
 
 	async function request<T>(
 		path: string,
-		init: RequestInit & { idempotencyKey?: string } = {}
+		init: RequestInit & { idempotencyKey?: string; deadline?: boolean } = {}
 	): Promise<T> {
-		const { idempotencyKey, ...rest } = init;
+		const { idempotencyKey, deadline = true, ...rest } = init;
 		const headers: Record<string, string> = {
 			Authorization: `Bearer ${apiKey}`,
 			...(rest.body ? { 'Content-Type': 'application/json' } : {}),
@@ -126,7 +126,9 @@ export function createResendClient(apiKey: string) {
 			headers['Idempotency-Key'] = idempotencyKey;
 		}
 
-		const response = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+		const response = await fetch(`${API_BASE}${path}`, {
+			...rest, headers, redirect: 'manual', ...(deadline ? { signal: AbortSignal.timeout(10_000) } : {})
+		});
 		const raw = await response.text();
 		const parsed = raw ? safeJsonParse(raw) : null;
 
@@ -142,25 +144,67 @@ export function createResendClient(apiKey: string) {
 		return parsed as T;
 	}
 
+	async function list<T extends { id: string }>(path: string): Promise<T[]> {
+		const items: T[] = [];
+		const seen = new Set<string>();
+		let after: string | undefined;
+		for (let page = 0; page < 20; page++) {
+			const query = new URLSearchParams({ limit: '100', ...(after ? { after } : {}) });
+			const result = await request<ListResponse<T>>(`${path}?${query}`);
+			if (!Array.isArray(result?.data) || typeof result.has_more !== 'boolean') break;
+			for (const item of result.data) {
+				if (!item?.id || seen.has(item.id)) throw new ResendError(502, 'repeated_cursor', 'Resend returned overlapping list pages');
+				seen.add(item.id);
+				items.push(item);
+			}
+			if (!result.has_more) return items;
+			after = result.data.at(-1)?.id;
+			if (!after) break;
+		}
+		throw new ResendError(502, 'incomplete_list', 'Resend returned an incomplete list');
+	}
+
 	return {
 		/** POST /emails — https://resend.com/docs/api-reference/emails/send-email */
 		async send(payload: SendEmailPayload, idempotencyKey?: string): Promise<{ id: string }> {
 			return request<{ id: string }>('/emails', {
 				method: 'POST',
 				body: JSON.stringify(payload),
-				idempotencyKey
+				idempotencyKey,
+				deadline: false
 			});
 		},
 
 		/** GET /domains — used by onboarding to show what this key can reach. */
 		async listDomains(): Promise<ResendDomain[]> {
-			const result = await request<ListResponse<ResendDomain>>('/domains?limit=100');
-			return result?.data ?? [];
+			return list<ResendDomain>('/domains');
 		},
 
 		/** GET /domains/:id — includes the DNS `records` array (SPF/DKIM/MX). */
 		async getDomain(id: string): Promise<ResendDomain> {
-			return request<ResendDomain>(`/domains/${id}`);
+			return request<ResendDomain>(`/domains/${encodeURIComponent(id)}`);
+		},
+
+		async createDomain(name: string, capabilities: NonNullable<ResendDomain['capabilities']>) {
+			return request<ResendDomain>('/domains', { method: 'POST', body: JSON.stringify({ name, capabilities }) });
+		},
+
+		async enableDomainCapabilities(id: string, capabilities: NonNullable<ResendDomain['capabilities']>) {
+			return request<{ id: string }>(`/domains/${encodeURIComponent(id)}`, {
+				method: 'PATCH', body: JSON.stringify({ capabilities })
+			});
+		},
+
+		async verifyDomain(id: string) {
+			return request<{ id: string }>(`/domains/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+		},
+
+		async listWebhooks() {
+			return list<{ id: string; endpoint: string; status: string; events: string[] }>('/webhooks');
+		},
+
+		async listApiKeys() {
+			return list<{ id: string; name: string }>('/api-keys');
 		},
 
 		/** GET /emails/receiving/:id — full inbound message (webhooks carry metadata only). */
@@ -168,15 +212,16 @@ export function createResendClient(apiKey: string) {
 			id: string,
 			htmlFormat: 'data_uri' | 'cid' = 'data_uri'
 		): Promise<ReceivedEmail> {
-			return request<ReceivedEmail>(`/emails/receiving/${id}?html_format=${htmlFormat}`);
+			return request<ReceivedEmail>(`/emails/receiving/${encodeURIComponent(id)}?html_format=${htmlFormat}`);
 		},
 
 		/** GET /emails/receiving/:id/attachments — metadata plus signed download_url. */
 		async listReceivedAttachments(id: string): Promise<ReceivedAttachment[]> {
 			const result = await request<ListResponse<ReceivedAttachment>>(
-				`/emails/receiving/${id}/attachments`
+				`/emails/receiving/${encodeURIComponent(id)}/attachments`
 			);
-			return result?.data ?? [];
+			if (!Array.isArray(result?.data)) throw new ResendError(502, 'incomplete_attachments', 'Resend did not return the attachment inventory');
+			return result.data;
 		},
 
 		/** Signed URLs are pre-authenticated — no bearer token here. */

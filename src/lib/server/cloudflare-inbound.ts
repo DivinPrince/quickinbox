@@ -1,12 +1,12 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
 import PostalMime, { type Address, type Attachment } from 'postal-mime';
-import { insertAttachmentBytes } from './attachments';
+import { insertAttachmentBytes, type InboundFile } from './attachments';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_EMAIL } from './constants';
-import { recordUnroutedEmail, resolveInboundRoute } from './domains';
-import { collectInboundRecipients, parseEmailAddress } from './email-address';
+import { recordUnroutedEmail, resolveInboundRecipients } from './domains';
+import { parseEmailAddress } from './email-address';
 import { stripHtml } from './html';
 import { inboundAttachmentMetadata } from './inbound';
-import { emailExistsByProviderId, insertEmail } from './mail-store';
+import { emailExistsByProviderId, hasInboundDelivery, insertEmail } from './mail-store';
 import type { PushNotificationEnv } from './push-notifications';
 import { scheduleInboundClassification } from './classify';
 import { normalizeMessageId } from './send-mail';
@@ -28,6 +28,7 @@ export type CloudflareInboundEnv = PushNotificationEnv &
 	TelegramNotificationEnv & {
 		ATTACHMENTS: R2Bucket;
 		TYPESAFE_API_KEY?: string;
+		legacyCloudflare?: boolean;
 	};
 
 /**
@@ -38,16 +39,14 @@ export async function handleCloudflareInbound(
 	message: CloudflareInboundMessage,
 	env: CloudflareInboundEnv
 ): Promise<void> {
+	const envelopeTo = parseEmailAddress(message.to);
+	const [destination] = await resolveInboundRecipients(env.DB, [envelopeTo], 'cloudflare', env.legacyCloudflare);
+	if (destination?.kind !== 'owned') {
+		message.setReject('This recipient is not configured for Cloudflare on this Worker');
+		return;
+	}
 	const raw = await new Response(message.raw).arrayBuffer();
 	const parsed = await PostalMime.parse(raw, { attachmentEncoding: 'arraybuffer' });
-
-	const envelopeTo = parseEmailAddress(message.to);
-	const recipients = collectInboundRecipients({
-		received_for: envelopeTo.includes('@') ? [envelopeTo] : [],
-		to: mailboxAddresses(parsed.to),
-		cc: mailboxAddresses(parsed.cc),
-		bcc: mailboxAddresses(parsed.bcc)
-	});
 
 	const sender = firstMailboxIdentity(parsed.from);
 	const from = inboundSender(sender?.address, message.from);
@@ -60,28 +59,32 @@ export async function handleCloudflareInbound(
 	const providerId = await inboundProviderId({
 		messageId,
 		from,
-		to: envelopeTo || recipients.join(','),
+		to: envelopeTo,
 		date: parsed.date ?? message.headers.get('date')
 	});
 
-	if (await emailExistsByProviderId(env.DB, providerId)) {
+	const identity = messageId ?? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', raw)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+	const key = JSON.stringify(['cloudflare', identity, envelopeTo]);
+	if (await hasInboundDelivery(env.DB, key) || await emailExistsByProviderId(env.DB, providerId, envelopeTo)) {
 		return;
 	}
 
-	const route = await resolveInboundRoute(env.DB, recipients);
+	const { route } = destination;
 
 	if (!route) {
 		const recorded = await recordUnroutedEmail(env.DB, {
-			providerId,
+			providerId: key,
 			from,
-			to: recipients.join(', ') || envelopeTo || '(unknown)',
+			to: envelopeTo,
 			subject,
+			domainId: destination.domainId,
+			routingRevision: destination.revision,
 			reason: 'No matching address and no catch-all for this domain'
 		});
 		if (recorded) {
 			scheduleTelegramNotification(env, {
 				from,
-				to: recipients.join(', ') || envelopeTo || '(unknown)',
+				to: envelopeTo,
 				subject,
 				body: parsed.text ?? (parsed.html ? stripHtml(parsed.html) : null),
 				unrouted: true
@@ -105,8 +108,11 @@ export async function handleCloudflareInbound(
 		references,
 		domainId: route.domainId,
 		addressId: route.addressId,
-		providerId
+		providerId,
+		transport: 'cloudflare',
+		inboundDelivery: { key, revision: destination.revision }
 	});
+	if (!emailId) return;
 
 	const storedAttachments = await storeInboundAttachments(env, emailId, parsed.attachments);
 	scheduleInboundClassification(env, {
@@ -136,36 +142,29 @@ export async function storeInboundAttachments(
 ): Promise<StoredAttachment[]> {
 	const stored: StoredAttachment[] = [];
 
-	for (const attachment of attachments.slice(0, MAX_ATTACHMENTS_PER_EMAIL)) {
-		const bytes = attachmentBytes(attachment.content);
-		if (!bytes || bytes.byteLength === 0 || bytes.byteLength > MAX_ATTACHMENT_BYTES) {
-			continue;
-		}
-
+	for (const file of readCloudflareFiles(attachments)) {
 		try {
-			const metadata = inboundAttachmentMetadata({
-				disposition: attachment.disposition,
-				contentId: attachment.contentId,
-				related: attachment.related
-			});
-			await insertAttachmentBytes(env.DB, env.ATTACHMENTS, emailId, {
-				filename: attachment.filename || 'attachment',
-				type: attachment.mimeType || 'application/octet-stream',
-				bytes,
-				...metadata
-			});
+			await insertAttachmentBytes(env.DB, env.ATTACHMENTS, emailId, file);
 			stored.push({
-				filename: attachment.filename || 'attachment',
-				sizeBytes: bytes.byteLength,
-				contentType: attachment.mimeType || 'application/octet-stream',
-				bytes
+				filename: file.filename, sizeBytes: file.bytes.byteLength, contentType: file.type, bytes: file.bytes
 			});
 		} catch (error) {
-			console.error('Failed to store inbound Cloudflare attachment', attachment.filename, error);
+			console.error('Failed to store inbound Cloudflare attachment', error);
 		}
 	}
 
 	return stored;
+}
+
+function readCloudflareFiles(attachments: Attachment[]): InboundFile[] {
+	return attachments.slice(0, MAX_ATTACHMENTS_PER_EMAIL).flatMap((attachment) => {
+		const bytes = attachmentBytes(attachment.content);
+		if (!bytes?.byteLength || bytes.byteLength > MAX_ATTACHMENT_BYTES) return [];
+		return [{
+			filename: attachment.filename || 'attachment', type: attachment.mimeType || 'application/octet-stream', bytes,
+			...inboundAttachmentMetadata({ disposition: attachment.disposition, contentId: attachment.contentId, related: attachment.related })
+		}];
+	});
 }
 
 /**

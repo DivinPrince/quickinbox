@@ -1,4 +1,4 @@
-import type { AvailableDomain } from '$lib/types';
+import type { AvailableDomain, MailAddress } from '$lib/types';
 import {
 	parseMailDomains,
 	ProviderError,
@@ -13,6 +13,8 @@ import { SendPolicyError } from './send-policy';
 import { createCloudflareProvider } from './providers/cloudflare-provider';
 import { createResendProvider, getResendReceivingClient } from './providers/resend-provider';
 import type { ResendClient } from './resend';
+import { getDomain } from './domains';
+import { domainOf } from './email-address';
 
 export { ConfigError } from './errors';
 export { ProviderError } from './email-provider';
@@ -34,9 +36,7 @@ export function safeEmailProviderKind(platform: PlatformLike): EmailProviderKind
 	}
 }
 
-export function getEmailProvider(platform: PlatformLike): EmailProvider {
-	const kind = getEmailProviderKind(platform);
-
+export function getEmailProvider(platform: PlatformLike, kind = getEmailProviderKind(platform)): EmailProvider {
 	switch (kind) {
 		case 'resend': {
 			const apiKey = platform?.env.RESEND_API_KEY;
@@ -61,6 +61,20 @@ export function getEmailProvider(platform: PlatformLike): EmailProvider {
 			return _never;
 		}
 	}
+}
+
+export function outboundProviderFor(platform: PlatformLike) {
+	return async (from: MailAddress): Promise<EmailProvider> => {
+		const db = platform?.env.DB;
+		const domain = db && await getDomain(db, from.domain_id);
+		if (!domain || domain.disconnected_at || domain.name !== domainOf(from.address)) {
+			throw new ProviderError(409, 'invalid_sender_domain', 'The sending domain is not connected');
+		}
+		if (domain.outbound_provider && !domain.outbound_active) {
+			throw new ProviderError(409, 'sender_setup_pending', 'Finish sending setup in Admin → Domains');
+		}
+		return getEmailProvider(platform, domain.outbound_provider ?? getEmailProviderKind(platform));
+	};
 }
 
 export function hasProviderConfigured(platform: PlatformLike): boolean {
@@ -92,7 +106,7 @@ export async function listAvailableDomains(
 
 /** Resend receiving API — used only by the Resend webhook handler. */
 export function getResendClient(platform: PlatformLike): ResendClient {
-	const apiKey = platform?.env.RESEND_API_KEY;
+	const apiKey = platform?.env.RESEND_RECEIVING_API_KEY || platform?.env.RESEND_API_KEY;
 	if (!apiKey) {
 		throw new ConfigError(
 			'RESEND_API_KEY is not set. Add it with `wrangler secret put RESEND_API_KEY` (or to .dev.vars locally).'

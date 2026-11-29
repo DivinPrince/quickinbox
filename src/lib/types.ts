@@ -63,6 +63,9 @@ export type Domain = {
 	catchall_user_id: string | null;
 	created_at: string;
 	synced_at: string | null;
+	inbound_provider?: EmailProviderKind | null;
+	outbound_provider?: EmailProviderKind | null;
+	disconnected_at?: string | null;
 };
 
 /** Which mail backend this deploy is configured to use. */

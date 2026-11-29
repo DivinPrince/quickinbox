@@ -1,12 +1,9 @@
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 import { listAllMobileDeviceSessions, listUsers } from '$lib/server/auth';
-import {
-	safeEmailProviderKind,
-	listAvailableDomains,
-	providerLoadError
-} from '$lib/server/context';
-import { listAllAddresses, listUnroutedEmails } from '$lib/server/domains';
+import { safeEmailProviderKind } from '$lib/server/context';
+import { listAllAddresses, listDomains, listUnroutedEmails } from '$lib/server/domains';
+import { parseMailDomains } from '$lib/server/email-provider';
 
 export const load: PageServerLoad = async ({ locals, platform }) => {
 	if (!locals.user?.is_admin) {
@@ -20,7 +17,9 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 			users: [],
 			addresses: [],
 			domains: locals.domains,
-			available: [],
+			managedDomains: [],
+			worker: null,
+			legacy: false,
 			unrouted: [],
 			devices: [],
 			providerKind,
@@ -28,39 +27,18 @@ export const load: PageServerLoad = async ({ locals, platform }) => {
 		};
 	}
 
-	const [users, addresses, unrouted, devices] = await Promise.all([
+	const [users, addresses, unrouted, devices, managedDomains] = await Promise.all([
 		listUsers(db),
 		listAllAddresses(db),
 		listUnroutedEmails(db, 25),
-		listAllMobileDeviceSessions(db)
+		listAllMobileDeviceSessions(db),
+		listDomains(db, true)
 	]);
 
-	try {
-		const available = await listAvailableDomains(
-			platform,
-			locals.domains.map((domain) => domain.id)
-		);
-
-		return {
-			users,
-			addresses,
-			unrouted,
-			devices,
-			domains: locals.domains,
-			available,
-			providerKind,
-			loadError: null
-		};
-	} catch (err) {
-		return {
-			users,
-			addresses,
-			unrouted,
-			devices,
-			domains: locals.domains,
-			available: [],
-			providerKind,
-			loadError: providerLoadError(providerKind, err)
-		};
-	}
+	return {
+		users, addresses, unrouted, devices, domains: locals.domains, managedDomains, providerKind, loadError: null,
+		worker: platform.env.CLOUDFLARE_SETUP_WORKER ?? null,
+		legacy: parseMailDomains(platform.env.CLOUDFLARE_MAIL_DOMAINS).some((name) => !managedDomains.some((domain) => domain.name === name)) ||
+			managedDomains.some((domain) => !domain.inbound_provider && !domain.disconnected_at)
+	};
 };

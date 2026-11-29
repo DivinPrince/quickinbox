@@ -1,7 +1,7 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
 import {
 	describeProviderError,
-	getEmailProvider,
+	outboundProviderFor,
 	statusForProviderError
 } from '$lib/server/context';
 import {
@@ -188,7 +188,7 @@ export const POST: RequestHandler = async ({ params, request, locals, platform }
 			);
 		}
 
-		const provider = getEmailProvider(platform);
+		const provider = outboundProviderFor(platform);
 		const { emailId } = await sendAndStore(
 			{ DB: db, ATTACHMENTS: bucket },
 			provider,

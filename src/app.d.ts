@@ -19,6 +19,15 @@ declare global {
 				CLOUDFLARE_MAIL_DOMAINS?: string;
 				/** Resend API key — `wrangler secret put RESEND_API_KEY`. */
 				RESEND_API_KEY: string;
+				RESEND_RECEIVING_API_KEY?: string;
+				RESEND_FORWARDING_HOST?: string;
+				RESEND_SETUP_API_KEY?: string;
+				RESEND_SETUP_ACCOUNT_KEY_ID?: string;
+				CLOUDFLARE_SETUP_API_TOKEN?: string;
+				CLOUDFLARE_SETUP_POLICY_TOKEN?: string;
+				CLOUDFLARE_SETUP_ACCOUNT_ID?: string;
+				CLOUDFLARE_SETUP_WORKER?: string;
+				CF_VERSION_METADATA?: { id: string };
 				/** Signing secret from the Resend webhook (whsec_…). */
 				RESEND_WEBHOOK_SECRET: string;
 				/** Web Push application server public key. */

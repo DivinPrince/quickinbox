@@ -1,8 +1,10 @@
 import type { D1Database } from '@cloudflare/workers-types';
-import type { Domain, MailAddress } from '$lib/types';
+import type { Domain, EmailProviderKind, MailAddress } from '$lib/types';
 import { parseMailboxSignature } from '$lib/email-signature';
-import type { EmailProvider, ProviderDomain } from './email-provider';
+import type { ProviderDomain } from './email-provider';
+import { domainOf, parseEmailAddresses } from './email-address';
 import { chunkIds } from './d1-chunks';
+import { activeApproval, recoverExpiredApprovals } from './domain-approval-leases';
 
 type DomainRow = {
 	id: string;
@@ -14,7 +16,17 @@ type DomainRow = {
 	catchall_user_id: string | null;
 	created_at: string;
 	synced_at: string | null;
+	inbound_provider: EmailProviderKind | null;
+	outbound_provider: EmailProviderKind | null;
+	inbound_ref: string | null;
+	outbound_ref: string | null;
+	disconnected_at: string | null;
+	routing_revision: number;
+	outbound_active: number;
 };
+
+export type ManagedDomain = Domain & Pick<DomainRow,
+	'inbound_provider' | 'outbound_provider' | 'inbound_ref' | 'outbound_ref' | 'disconnected_at' | 'routing_revision' | 'outbound_active'>;
 
 type AddressRow = {
 	id: string;
@@ -28,7 +40,7 @@ type AddressRow = {
 	created_at: string;
 };
 
-function mapDomain(row: DomainRow): Domain {
+function mapDomain(row: DomainRow): ManagedDomain {
 	return {
 		id: row.id,
 		name: row.name,
@@ -38,7 +50,14 @@ function mapDomain(row: DomainRow): Domain {
 		receiving_enabled: row.receiving_enabled === 1,
 		catchall_user_id: row.catchall_user_id,
 		created_at: row.created_at,
-		synced_at: row.synced_at
+		synced_at: row.synced_at,
+		inbound_provider: row.inbound_provider ?? null,
+		outbound_provider: row.outbound_provider ?? null,
+		inbound_ref: row.inbound_ref ?? null,
+		outbound_ref: row.outbound_ref ?? null,
+		disconnected_at: row.disconnected_at ?? null,
+		routing_revision: row.routing_revision ?? 0,
+		outbound_active: row.outbound_active ?? 0
 	};
 }
 
@@ -60,24 +79,24 @@ function mapAddress(row: AddressRow): MailAddress {
 /* Domains                                                                     */
 /* -------------------------------------------------------------------------- */
 
-export async function listDomains(db: D1Database): Promise<Domain[]> {
+export async function listDomains(db: D1Database, includeDisconnected = false): Promise<ManagedDomain[]> {
 	const { results } = await db
-		.prepare('SELECT * FROM domains ORDER BY created_at ASC')
+		.prepare(`SELECT * FROM domains ${includeDisconnected ? '' : 'WHERE disconnected_at IS NULL'} ORDER BY created_at ASC`)
 		.all<DomainRow>();
 	return results.map(mapDomain);
 }
 
 export async function countDomains(db: D1Database): Promise<number> {
-	const row = await db.prepare('SELECT COUNT(*) AS count FROM domains').first<{ count: number }>();
+	const row = await db.prepare('SELECT COUNT(*) AS count FROM domains WHERE disconnected_at IS NULL').first<{ count: number }>();
 	return row?.count ?? 0;
 }
 
-export async function getDomain(db: D1Database, id: string): Promise<Domain | null> {
+export async function getDomain(db: D1Database, id: string): Promise<ManagedDomain | null> {
 	const row = await db.prepare('SELECT * FROM domains WHERE id = ?').bind(id).first<DomainRow>();
 	return row ? mapDomain(row) : null;
 }
 
-export async function getDomainByName(db: D1Database, name: string): Promise<Domain | null> {
+export async function getDomainByName(db: D1Database, name: string): Promise<ManagedDomain | null> {
 	const row = await db
 		.prepare('SELECT * FROM domains WHERE name = ?')
 		.bind(name.toLowerCase())
@@ -89,18 +108,12 @@ export async function getDomainByName(db: D1Database, name: string): Promise<Dom
  * Connect (or refresh) a provider domain. Keyed on the provider domain id so
  * re-running is safe and picks up newly verified DNS.
  */
-export async function upsertDomain(db: D1Database, domain: ProviderDomain): Promise<Domain> {
+export async function connectLegacyDomain(db: D1Database, domain: ProviderDomain, provider: EmailProviderKind): Promise<ManagedDomain> {
 	await db
 		.prepare(
-			`INSERT INTO domains (id, name, status, region, sending_enabled, receiving_enabled, synced_at)
-			 VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
-			 ON CONFLICT(id) DO UPDATE SET
-				name = excluded.name,
-				status = excluded.status,
-				region = excluded.region,
-				sending_enabled = excluded.sending_enabled,
-				receiving_enabled = excluded.receiving_enabled,
-				synced_at = excluded.synced_at`
+			`INSERT INTO domains (id, name, status, region, sending_enabled, receiving_enabled, synced_at,
+			 inbound_provider, outbound_provider, inbound_ref, outbound_ref, outbound_active)
+			 VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING`
 		)
 		.bind(
 			domain.id,
@@ -108,55 +121,35 @@ export async function upsertDomain(db: D1Database, domain: ProviderDomain): Prom
 			domain.status,
 			domain.region ?? null,
 			domain.sendingEnabled ? 1 : 0,
-			domain.receivingEnabled ? 1 : 0
+			domain.receivingEnabled ? 1 : 0,
+			provider, provider, domain.id, domain.id
 		)
 		.run();
 
-	const saved = await getDomain(db, domain.id);
-	if (!saved) throw new Error('Failed to connect domain');
+	const saved = await getDomainByName(db, domain.name);
+	if (!saved || saved.id !== domain.id || saved.disconnected_at) throw new Error('Domain is already managed');
 	return saved;
 }
 
-export async function disconnectDomain(db: D1Database, id: string): Promise<void> {
-	await db.prepare('DELETE FROM domains WHERE id = ?').bind(id).run();
+export async function addManagedDomain(db: D1Database, name: string, inbound: EmailProviderKind, outbound: EmailProviderKind) {
+	const id = crypto.randomUUID();
+	const { meta } = await db.prepare(`INSERT INTO domains (id, name, inbound_provider, outbound_provider)
+		VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`).bind(id, name, inbound, outbound).run();
+	return meta.changes ? getDomain(db, id) : null;
 }
 
 export async function setCatchallUser(
 	db: D1Database,
 	domainId: string,
 	userId: string | null
-): Promise<void> {
-	await db
-		.prepare('UPDATE domains SET catchall_user_id = ? WHERE id = ?')
+): Promise<boolean> {
+	await recoverExpiredApprovals(db, domainId);
+	const result = await db
+		.prepare(`UPDATE domains SET catchall_user_id = ? WHERE id = ? AND disconnected_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 		.bind(userId, domainId)
 		.run();
-}
-
-/** Re-read every connected domain from the active provider so status stays fresh. */
-export async function syncDomains(db: D1Database, provider: EmailProvider): Promise<Domain[]> {
-	const connected = await listDomains(db);
-	if (connected.length === 0) return [];
-
-	const remote = await provider.listDomains();
-	const byId = new Map(remote.map((domain) => [domain.id, domain]));
-
-	for (const domain of connected) {
-		const match = byId.get(domain.id);
-		if (match) {
-			await upsertDomain(db, match);
-		} else {
-			// Removed from the provider — mark it so the UI can explain why sending fails.
-			await db
-				.prepare(
-					`UPDATE domains SET status = 'missing', sending_enabled = 0, receiving_enabled = 0,
-					 synced_at = datetime('now') WHERE id = ?`
-				)
-				.bind(domain.id)
-				.run();
-		}
-	}
-
-	return listDomains(db);
+	return !!result.meta.changes;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -212,7 +205,7 @@ export async function createAddress(
 	input: { userId: string; domainId: string; localPart: string; label?: string | null }
 ): Promise<MailAddress> {
 	const domain = await getDomain(db, input.domainId);
-	if (!domain) {
+	if (!domain || domain.disconnected_at) {
 		throw new Error('Domain is not connected');
 	}
 
@@ -236,9 +229,9 @@ export async function createAddress(
 	await db
 		.prepare(
 			`INSERT INTO addresses (id, user_id, domain_id, address, label, is_default)
-			 VALUES (?, ?, ?, ?, ?, ?)`
+			 SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM domains WHERE id = ? AND disconnected_at IS NULL)`
 		)
-		.bind(id, input.userId, domain.id, address, input.label?.trim() || null, isFirst ? 1 : 0)
+		.bind(id, input.userId, domain.id, address, input.label?.trim() || null, isFirst ? 1 : 0, domain.id)
 		.run();
 
 	const created = await getAddressForUser(db, input.userId, id);
@@ -316,66 +309,37 @@ export type InboundRoute = {
  * The provider accepts mail for every address on a connected domain, so we try
  * an exact address match first and fall back to the domain's catch-all owner.
  */
-export async function resolveInboundRoute(
-	db: D1Database,
-	recipients: string[]
-): Promise<InboundRoute | null> {
-	const candidates = recipients
-		.map((value) => value.trim().toLowerCase())
-		.filter((value) => value.includes('@'));
+export function legacyInboundProvider(domain: Pick<Domain, 'id' | 'name'>): EmailProviderKind {
+	return domain.id.toLowerCase() === domain.name.toLowerCase() ? 'cloudflare' : 'resend';
+}
 
-	if (candidates.length === 0) return null;
-
-	// To + Cc + Bcc of a mass mailing can exceed D1's 100-parameter limit.
-	const results: { id: string; user_id: string; domain_id: string; address: string }[] = [];
-	for (const group of chunkIds([...new Set(candidates)])) {
-		const placeholders = group.map(() => '?').join(', ');
-		const { results: rows } = await db
-			.prepare(
-				`SELECT id, user_id, domain_id, address FROM addresses WHERE address IN (${placeholders})`
-			)
-			.bind(...group)
-			.all<{ id: string; user_id: string; domain_id: string; address: string }>();
-		results.push(...rows);
+export async function resolveInboundRecipients(db: D1Database, values: string[], provider: EmailProviderKind, legacyCloudflare = false) {
+	const addresses = parseEmailAddresses(values);
+	const rows = new Map<string, DomainRow>();
+	for (const group of chunkIds([...new Set(addresses.flatMap((address) => domainOf(address) ?? []))])) {
+		const found = await db.prepare(`SELECT * FROM domains WHERE name IN (${group.map(() => '?').join(', ')})`).bind(...group).all<DomainRow>();
+		for (const row of found.results) rows.set(row.name?.toLowerCase(), row);
 	}
-
-	if (results.length > 0) {
-		// Honour the order the recipients arrived in, not SQLite's row order.
-		for (const candidate of candidates) {
-			const match = results.find((row) => row.address.toLowerCase() === candidate);
-			if (match) {
-				return {
-					userId: match.user_id,
-					domainId: match.domain_id,
-					addressId: match.id,
-					address: match.address,
-					viaCatchall: false
-				};
-			}
-		}
+	const matches = new Map<string, { id: string; user_id: string; address: string; domain_id: string }>();
+	for (const group of chunkIds(addresses.filter((address) => rows.has(domainOf(address) ?? '')))) {
+		const found = await db.prepare(`SELECT id, user_id, address, domain_id FROM addresses WHERE address IN (${group.map(() => '?').join(', ')})`)
+			.bind(...group).all<{ id: string; user_id: string; address: string; domain_id: string }>();
+		for (const row of found.results) matches.set(row.address.toLowerCase(), row);
 	}
-
-	for (const candidate of candidates) {
-		const domainName = candidate.split('@')[1];
-		if (!domainName) continue;
-
-		const domain = await db
-			.prepare('SELECT id, catchall_user_id FROM domains WHERE name = ?')
-			.bind(domainName)
-			.first<{ id: string; catchall_user_id: string | null }>();
-
-		if (domain?.catchall_user_id) {
-			return {
-				userId: domain.catchall_user_id,
-				domainId: domain.id,
-				addressId: null,
-				address: candidate,
-				viaCatchall: true
-			};
-		}
-	}
-
-	return null;
+	return addresses.map((address) => {
+		const domain = rows.get(domainOf(address) ?? '');
+		if (!domain) return { kind: 'unknown' } as const;
+		if (domain.disconnected_at || (domain.inbound_provider
+			? domain.inbound_provider !== provider
+			: provider === 'cloudflare' && !legacyCloudflare)) return { kind: 'wrong_provider' } as const;
+		const candidate = matches.get(address);
+		const match = candidate?.domain_id === domain.id ? candidate : null;
+		const userId = match?.user_id ?? domain.catchall_user_id;
+		const route: InboundRoute | null = userId ? {
+			userId, domainId: domain.id, addressId: match?.id ?? null, address, viaCatchall: !match
+		} : null;
+		return { kind: 'owned', route, address, domainId: domain.id, revision: domain.routing_revision } as const;
+	});
 }
 
 /** Returns whether a new row was stored — false when this is a retry. */
@@ -387,6 +351,8 @@ export async function recordUnroutedEmail(
 		to: string;
 		subject: string | null;
 		reason: string;
+		domainId?: string | null;
+		routingRevision?: number;
 	}
 ): Promise<boolean> {
 	// A retried delivery must not pile up rows or announce the same message
@@ -395,7 +361,8 @@ export async function recordUnroutedEmail(
 	const result = await db
 		.prepare(
 			`INSERT OR IGNORE INTO unrouted_emails (id, provider_id, from_addr, to_addr, subject, reason)
-			 VALUES (?, ?, ?, ?, ?, ?)`
+			 SELECT ?, ?, ?, ?, ?, ? WHERE ? IS NULL OR EXISTS (
+			 SELECT 1 FROM domains WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL)`
 		)
 		.bind(
 			crypto.randomUUID(),
@@ -403,9 +370,13 @@ export async function recordUnroutedEmail(
 			input.from,
 			input.to,
 			input.subject,
-			input.reason
+			input.reason, input.domainId ?? null, input.domainId ?? null, input.routingRevision ?? null
 		)
 		.run();
+	if (!result.meta.changes && input.domainId && !await db.prepare(`SELECT 1 FROM unrouted_emails WHERE provider_id = ?`)
+		.bind(input.providerId).first()) {
+		throw new Error('Receiving configuration changed during delivery; retry');
+	}
 
 	return (result.meta?.changes ?? 0) > 0;
 }

@@ -1,51 +1,6 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
-import { getEmailProvider, ProviderError } from '$lib/server/context';
-import { disconnectDomain, getDomain, setCatchallUser, upsertDomain } from '$lib/server/domains';
 
-/** PATCH — set the catch-all owner or re-sync status from the active provider. */
-export const PATCH: RequestHandler = async ({ params, request, locals, platform }) => {
-	const db = platform?.env.DB;
-	if (!db || !locals.user?.is_admin) {
-		return json({ error: 'Forbidden' }, { status: 403 });
-	}
+const moved: RequestHandler = async () => json({ error: 'Domain changes now require an admin browser session. Open Admin → Domains.' }, { status: 410 });
 
-	const domain = await getDomain(db, params.id!);
-	if (!domain) {
-		return json({ error: 'Domain not connected' }, { status: 404 });
-	}
-
-	const body = (await request.json()) as {
-		catchallUserId?: string | null;
-		refresh?: boolean;
-	};
-
-	if (body.refresh) {
-		try {
-			const provider = getEmailProvider(platform);
-			const remote = await provider.getDomain(domain.id);
-			return json({ domain: await upsertDomain(db, remote) });
-		} catch (error) {
-			return json(
-				{ error: error instanceof ProviderError ? error.message : 'Failed to refresh domain' },
-				{ status: 502 }
-			);
-		}
-	}
-
-	if (body.catchallUserId !== undefined) {
-		await setCatchallUser(db, domain.id, body.catchallUserId || null);
-	}
-
-	return json({ domain: await getDomain(db, domain.id) });
-};
-
-/** DELETE — stop using the domain here. The domain stays with the provider. */
-export const DELETE: RequestHandler = async ({ params, locals, platform }) => {
-	const db = platform?.env.DB;
-	if (!db || !locals.user?.is_admin) {
-		return json({ error: 'Forbidden' }, { status: 403 });
-	}
-
-	await disconnectDomain(db, params.id!);
-	return json({ ok: true });
-};
+export const PATCH = moved;
+export const DELETE = moved;

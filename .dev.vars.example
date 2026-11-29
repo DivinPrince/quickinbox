@@ -3,21 +3,28 @@
 #
 # In production these live as Worker secrets / vars instead.
 
-# resend (default) or cloudflare. Set in wrangler.jsonc vars for production;
-# uncomment here only to override locally.
+# Default provider in setup and fallback for unimported legacy domains.
 # EMAIL_PROVIDER=resend
 
-# --- Resend (EMAIL_PROVIDER=resend) ---
-# From https://resend.com/api-keys — needs full access (send + domains + receiving).
+# --- Resend (if used) ---
+# Runtime sending key. A sending-only key is enough if not also used for receiving.
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# Optional separate receiving key with access to Received Emails and domains.
+# RESEND_RECEIVING_API_KEY=
+# Optional exact, private Resend-assigned *.resend.app forwarding hostname.
+# RESEND_FORWARDING_HOST=
 
 # Shown once when you create the webhook at https://resend.com/webhooks
 # (see the README). Starts with whsec_.
 RESEND_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# --- Cloudflare Email (EMAIL_PROVIDER=cloudflare) ---
-# Comma-separated domains already onboarded in Email Service / Email Routing.
-# CLOUDFLARE_MAIL_DOMAINS=example.com,mail.example.com
+# --- Optional Admin setup grants; keep secrets off the client ---
+# RESEND_SETUP_API_KEY=
+# RESEND_SETUP_ACCOUNT_KEY_ID=
+# CLOUDFLARE_SETUP_API_TOKEN=
+# CLOUDFLARE_SETUP_POLICY_TOKEN=
+# CLOUDFLARE_SETUP_ACCOUNT_ID=
+# CLOUDFLARE_SETUP_WORKER=
 
 # --- Telegram notifications (optional) ---
 # Ping a Telegram chat on every inbound message. Both values are required —

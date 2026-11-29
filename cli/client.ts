@@ -290,17 +290,6 @@ export class QuickInboxClient {
 		return this.request('/api/domains');
 	}
 
-	async connectDomain(domainId: string): Promise<void> {
-		await this.request('/api/domains', {
-			method: 'POST',
-			body: JSON.stringify({ domainId })
-		});
-	}
-
-	async disconnectDomain(id: string): Promise<void> {
-		await this.request(`/api/domains/${encodeURIComponent(id)}`, { method: 'DELETE' });
-	}
-
 	async createAddress(input: {
 		domainId: string;
 		localPart: string;

@@ -260,10 +260,12 @@ export function providerRefused(error: unknown): boolean {
 	return error.status >= 400 && error.status < 500 && error.code !== 'send_failed';
 }
 
-/** Send through the configured provider, then record it in the Sent folder. */
+export type OutboundProvider = EmailProvider | ((from: MailAddress) => Promise<EmailProvider>);
+
+/** Send through the sender's provider, then record it in the Sent folder. */
 export async function sendAndStore(
 	env: { DB: D1Database; ATTACHMENTS: R2Bucket },
-	provider: EmailProvider,
+	selectProvider: OutboundProvider,
 	user: User,
 	input: ComposeInput
 ): Promise<{ emailId: string; providerId: string; from: MailAddress }> {
@@ -316,7 +318,9 @@ export async function sendAndStore(
 	// Anything that fails before the provider is called certainly sent nothing.
 	let providerCalled = false;
 	let providerId: string;
+	let provider: EmailProvider;
 	try {
+		provider = typeof selectProvider === 'function' ? await selectProvider(from) : selectProvider;
 		// Counted after the replay check: a retry that sends nothing costs nothing.
 		if (dailyLimit) {
 			const day = utcDay();
@@ -390,6 +394,7 @@ export async function sendAndStore(
 		domainId: from.domain_id,
 		addressId: persistableAddressId(from.id),
 		providerId,
+		transport: provider.kind,
 		status: initialOutboundStatus(provider.kind),
 		isRead: true,
 		subjectMatch: input.subjectMatch

@@ -125,12 +125,16 @@ export async function bootstrapAdmin(
 	db: D1Database,
 	input: { email: string; name: string; password: string }
 ): Promise<User> {
-	const existing = await countUsers(db);
-	if (existing > 0) {
-		throw new Error('Setup already completed');
-	}
-
-	return createUser(db, { ...input, isAdmin: true });
+	const email = input.email.toLowerCase().trim();
+	if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Enter a valid email address');
+	const id = crypto.randomUUID();
+	const result = await db.prepare(`INSERT INTO users (id, email, name, password_hash, is_admin)
+		SELECT ?, ?, ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users)`)
+		.bind(id, email, input.name.trim(), await hashPassword(input.password)).run();
+	if (!result.meta.changes) throw new Error('Setup already completed');
+	const user = await getUserById(db, id);
+	if (!user) throw new Error('Failed to create user');
+	return user;
 }
 
 export async function login(
