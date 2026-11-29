@@ -25,11 +25,7 @@ export type ForwardedOriginal = {
 };
 
 function forwardTimestamp(value: string): number {
-	const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value.trim())
-		? `${value.trim().replace(' ', 'T')}Z`
-		: value;
-	const timestamp = new Date(normalized).getTime();
-	return Number.isNaN(timestamp) ? 0 : timestamp;
+	return parseTimestamp(value)?.getTime() ?? 0;
 }
 
 export function orderForwardedMessages<T extends ForwardedOriginal>(messages: T[]): T[] {
