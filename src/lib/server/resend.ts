@@ -34,7 +34,7 @@ export type ResendDomainRecord = {
 	name: string;
 	type: string;
 	value: string;
-	ttl?: string;
+	ttl?: string | number;
 	status?: string;
 	priority?: number;
 };
@@ -126,7 +126,9 @@ export function createResendClient(apiKey: string) {
 			headers['Idempotency-Key'] = idempotencyKey;
 		}
 
-		const response = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+		const response = await fetch(`${API_BASE}${path}`, {
+			...rest, headers, redirect: 'manual', signal: AbortSignal.timeout(10_000)
+		});
 		const raw = await response.text();
 		const parsed = raw ? safeJsonParse(raw) : null;
 
@@ -154,13 +156,40 @@ export function createResendClient(apiKey: string) {
 
 		/** GET /domains — used by onboarding to show what this key can reach. */
 		async listDomains(): Promise<ResendDomain[]> {
-			const result = await request<ListResponse<ResendDomain>>('/domains?limit=100');
-			return result?.data ?? [];
+			const result = await request<ListResponse<ResendDomain>>('/domains');
+			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_domains', 'Resend domain discovery was incomplete');
+			return result.data;
 		},
 
 		/** GET /domains/:id — includes the DNS `records` array (SPF/DKIM/MX). */
 		async getDomain(id: string): Promise<ResendDomain> {
-			return request<ResendDomain>(`/domains/${id}`);
+			return request<ResendDomain>(`/domains/${encodeURIComponent(id)}`);
+		},
+
+		async createDomain(name: string, capabilities: NonNullable<ResendDomain['capabilities']>) {
+			return request<ResendDomain>('/domains', { method: 'POST', body: JSON.stringify({ name, capabilities }) });
+		},
+
+		async enableDomainCapabilities(id: string, capabilities: NonNullable<ResendDomain['capabilities']>) {
+			return request<{ id: string }>(`/domains/${encodeURIComponent(id)}`, {
+				method: 'PATCH', body: JSON.stringify({ capabilities })
+			});
+		},
+
+		async verifyDomain(id: string) {
+			return request<{ id: string }>(`/domains/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+		},
+
+		async listWebhooks() {
+			const result = await request<ListResponse<{ id: string; endpoint: string; status: string; events: string[] }>>('/webhooks');
+			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_webhooks', 'Resend webhook discovery was incomplete');
+			return result.data;
+		},
+
+		async listApiKeys() {
+			const result = await request<ListResponse<{ id: string; name: string }>>('/api-keys');
+			if (!Array.isArray(result?.data) || result.has_more) throw new ResendError(502, 'incomplete_keys', 'Resend key discovery was incomplete');
+			return result.data;
 		},
 
 		/** GET /emails/receiving/:id — full inbound message (webhooks carry metadata only). */
@@ -168,13 +197,13 @@ export function createResendClient(apiKey: string) {
 			id: string,
 			htmlFormat: 'data_uri' | 'cid' = 'data_uri'
 		): Promise<ReceivedEmail> {
-			return request<ReceivedEmail>(`/emails/receiving/${id}?html_format=${htmlFormat}`);
+			return request<ReceivedEmail>(`/emails/receiving/${encodeURIComponent(id)}?html_format=${htmlFormat}`);
 		},
 
 		/** GET /emails/receiving/:id/attachments — metadata plus signed download_url. */
 		async listReceivedAttachments(id: string): Promise<ReceivedAttachment[]> {
 			const result = await request<ListResponse<ReceivedAttachment>>(
-				`/emails/receiving/${id}/attachments`
+				`/emails/receiving/${encodeURIComponent(id)}/attachments`
 			);
 			return result?.data ?? [];
 		},

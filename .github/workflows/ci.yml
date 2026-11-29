@@ -30,6 +30,9 @@ jobs:
       - name: Typecheck
         run: bun run check
 
+      - name: Test domain routing and approvals
+        run: bun run test:domains
+
       - name: Build
         run: bun run build
 

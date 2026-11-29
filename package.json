@@ -20,6 +20,7 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:clean": "bun scripts/check-template-clean.mjs",
 		"check:migrations": "bun scripts/check-migrations.mjs",
+		"test:domains": "bun test src/lib/server/managed-domains.test.ts",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"cf-typegen": "wrangler types",
 		"quickinbox": "bun cli/main.ts",
@@ -67,9 +68,6 @@
 			},
 			"EMAIL_PROVIDER": {
 				"description": "Mail provider: `resend` (default, any DNS host) or `cloudflare` (requires Cloudflare DNS + Workers paid plan)."
-			},
-			"CLOUDFLARE_MAIL_DOMAINS": {
-				"description": "Keep `example.com` for Resend. For `EMAIL_PROVIDER=cloudflare`, replace with your domain onboarded in [Email Service](https://developers.cloudflare.com/email-service/) (comma-separated, e.g. `yourdomain.com`)."
 			},
 			"RESEND_API_KEY": {
 				"description": "Only for `EMAIL_PROVIDER=resend`: full-access key from [Resend API keys](https://resend.com/api-keys). Keep the placeholder if using Cloudflare Email."

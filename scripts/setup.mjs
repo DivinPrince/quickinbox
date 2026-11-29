@@ -372,14 +372,9 @@ function setFirstString(source, key, value) {
 	return source.replace(new RegExp(`("${key}"\\s*:\\s*")[^"]*(")`), `$1${value}$2`);
 }
 
-function setVars(source, { provider, domains }) {
-	const lines = [`\t\t"EMAIL_PROVIDER": "${provider}"`];
-	if (provider === 'cloudflare' && domains) {
-		lines.push(`\t\t"CLOUDFLARE_MAIL_DOMAINS": "${domains}"`);
-	} else {
-		lines.push(`\t\t// "CLOUDFLARE_MAIL_DOMAINS": "example.com"`);
-	}
-	const block = `\t"vars": {\n${lines.join(',\n')}\n\t}`;
+function setVars(source, provider) {
+	if (/"EMAIL_PROVIDER"\s*:/.test(source)) return setFirstString(source, 'EMAIL_PROVIDER', provider);
+	const block = `\t"vars": {\n\t\t"EMAIL_PROVIDER": "${provider}"\n\t}`;
 	if (/\t"vars"\s*:\s*\{[\s\S]*?\n\t\}/.test(source)) {
 		return source.replace(/\t"vars"\s*:\s*\{[\s\S]*?\n\t\}/, block);
 	}
@@ -1082,7 +1077,7 @@ function printNextSteps(state) {
 			log(`     Enable Catch-all → Send to a Worker → ${state.workerName}.`);
 		}
 		log('     The dashboard may ask you to verify a personal destination first. Do not forward production mail there.');
-		log(`  2. Open ${app} and create the admin (name, local-part, password).`);
+		log(`  2. Open ${app}, create the admin, then add ${state.domain} from Admin → Domains.`);
 		log('  3. Send yourself a message from another account. Inbound only hits a deployed Worker — not vite dev.');
 	} else {
 		let n = 1;
@@ -1168,10 +1163,7 @@ async function main() {
 	source = setFirstString(source, 'database_name', databaseName);
 	source = setFirstString(source, 'database_id', databaseId);
 	source = setFirstString(source, 'bucket_name', bucketName);
-	source = setVars(source, {
-		provider,
-		domains: provider === 'cloudflare' ? domain : ''
-	});
+	source = setVars(source, provider);
 	if (hostname) source = setRoutes(source, hostname);
 	if (provider === 'cloudflare' && versionGte(wranglerVer, ADDRESSES_WRANGLER)) {
 		source = setAddresses(source, [`*@${domain}`]);
@@ -1186,9 +1178,6 @@ async function main() {
 	const devVars = {
 		EMAIL_PROVIDER: provider
 	};
-	if (provider === 'cloudflare') {
-		devVars.CLOUDFLARE_MAIL_DOMAINS = domain;
-	}
 	upsertEnvFile(devVarsFile, devVars, { fromExample: true });
 	ok('updated .dev.vars');
 

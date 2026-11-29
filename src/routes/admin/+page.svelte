@@ -8,7 +8,7 @@
 	import { formatDeviceActivity } from '$lib/device-activity';
 	import { plural, t } from '$lib/i18n';
 	import { page } from '$app/stores';
-	import { providerName } from '$lib/provider-copy';
+	import DomainManagement from '$lib/components/DomainManagement.svelte';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -20,8 +20,8 @@
 	let makeAdmin = $state(false);
 
 	$effect(() => {
-		if (!newUserDomainId && data.domains[0]) {
-			newUserDomainId = data.domains[0].id;
+		if (!data.domains.some((domain) => domain.id === newUserDomainId)) {
+			newUserDomainId = data.domains[0]?.id ?? '';
 		}
 	});
 	let userError = $state('');
@@ -32,21 +32,6 @@
 
 	let roleError = $state('');
 	let changingRole = $state<string | null>(null);
-
-	let connecting = $state<string | null>(null);
-	let domainError = $state('');
-
-	const connectable = $derived(data.available.filter((domain) => !domain.connected));
-
-	function addressesFor(domainId: string) {
-		return data.addresses.filter((address) => address.domain_id === domainId);
-	}
-
-	function userLabel(userId: string | null) {
-		if (!userId) return t('admin.nobodyUnrouted');
-		const match = data.users.find((user) => user.id === userId);
-		return match ? `${match.name} (${match.email})` : t('admin.unknownUser');
-	}
 
 	function devicePlatform(value: string | null) {
 		if (value === 'ios') return t('settings.ios');
@@ -142,52 +127,6 @@
 		}
 	}
 
-	async function connect(domainId: string) {
-		connecting = domainId;
-		domainError = '';
-
-		try {
-			const res = await fetch('/api/domains', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ domainId })
-			});
-			const body = await res.json();
-			if (!res.ok) {
-				domainError = body.error ?? t('onboarding.couldNotConnect');
-				return;
-			}
-			window.location.reload();
-		} catch {
-			domainError = t('common.networkError');
-		} finally {
-			connecting = null;
-		}
-	}
-
-	async function updateDomain(domainId: string, patch: Record<string, unknown>) {
-		domainError = '';
-		const res = await fetch(`/api/domains/${domainId}`, {
-			method: 'PATCH',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(patch)
-		});
-		const body = await res.json();
-		if (!res.ok) {
-			domainError = body.error ?? t('admin.updateFailed');
-			return;
-		}
-		window.location.reload();
-	}
-
-	async function disconnect(domainId: string, domainName: string) {
-		if (!confirm(t('admin.disconnectDomainConfirm', { domain: domainName }))) {
-			return;
-		}
-
-		const res = await fetch(`/api/domains/${domainId}`, { method: 'DELETE' });
-		if (res.ok) window.location.reload();
-	}
 </script>
 
 <svelte:head>
@@ -204,109 +143,7 @@
 		</div>
 	{/if}
 
-	<section class="surface-lg admin-card">
-		<h2><Icon name="global-line" size={18} /> {t('nav.domains')}</h2>
-		<p class="card-hint">{t('admin.domainsHint')}</p>
-
-		<ul class="domain-list">
-			{#each data.domains as domain (domain.id)}
-				<li class="domain-item">
-					<div class="domain-head">
-						<div class="min-w-0">
-							<p class="domain-name">{domain.name}</p>
-							<p class="domain-sub">
-								{plural($page.data.locale, 'admin.addressCount', 'admin.addressCountPlural', addressesFor(domain.id).length)}
-								{#if domain.region}· {domain.region}{/if}
-							</p>
-						</div>
-						<div class="chips">
-							<span class="chip" class:chip-on={domain.sending_enabled}>{t('settings.send')}</span>
-							<span class="chip" class:chip-on={domain.receiving_enabled}>{t('settings.receive')}</span>
-							<span class="chip" class:chip-ok={domain.status === 'verified'}>{domain.status}</span>
-						</div>
-					</div>
-
-					<div class="domain-controls">
-						<label class="control">
-							<span class="control-label">{t('admin.catchall')}</span>
-							<select
-								value={domain.catchall_user_id ?? ''}
-								onchange={(event) =>
-									updateDomain(domain.id, {
-										catchallUserId: (event.currentTarget as HTMLSelectElement).value || null
-									})}
-							>
-								<option value="">{t('admin.nobodyHold')}</option>
-								{#each data.users as user (user.id)}
-									<option value={user.id}>{user.name} — {user.email}</option>
-								{/each}
-							</select>
-						</label>
-
-						<div class="control-actions">
-							<button
-								type="button"
-								class="btn-ghost text-xs"
-								onclick={() => updateDomain(domain.id, { refresh: true })}
-							>
-								<Icon name="refresh-line" size={14} /> {t('admin.resync')}
-							</button>
-							<button
-								type="button"
-								class="btn-ghost text-xs"
-								onclick={() => disconnect(domain.id, domain.name)}
-							>
-								{t('common.disconnect')}
-							</button>
-						</div>
-					</div>
-
-					{#if !domain.receiving_enabled}
-						<p class="hint">
-							<Icon name="information-line" size={13} />
-							{data.providerKind === 'cloudflare'
-								? t('admin.inboundOffRouting')
-								: t('admin.inboundOffMx')}
-						</p>
-					{/if}
-					{#if domain.catchall_user_id}
-						<p class="hint">
-							<Icon name="user-received-line" size={13} />
-							{t('admin.goesTo', { label: userLabel(domain.catchall_user_id) })}
-						</p>
-					{/if}
-				</li>
-			{/each}
-		</ul>
-
-		{#if connectable.length > 0}
-			<div class="connect-block">
-				<p class="connect-title">
-					{t('admin.availableIn', { provider: providerName(data.providerKind) })}
-				</p>
-				<ul class="connect-list">
-					{#each connectable as domain (domain.id)}
-						<li class="connect-row">
-							<div class="min-w-0">
-								<p class="domain-name">{domain.name}</p>
-								<p class="domain-sub">{domain.status}{#if domain.region} · {domain.region}{/if}</p>
-							</div>
-							<button
-								type="button"
-								class="btn-primary text-xs"
-								disabled={connecting === domain.id}
-								onclick={() => connect(domain.id)}
-							>
-								{connecting === domain.id ? t('common.connecting') : t('common.connect')}
-							</button>
-						</li>
-					{/each}
-				</ul>
-			</div>
-		{/if}
-
-		{#if domainError}<p class="error">{domainError}</p>{/if}
-	</section>
+	<DomainManagement domains={data.managedDomains} addresses={data.addresses} users={data.users} defaultProvider={data.providerKind} legacy={data.legacy} worker={data.worker} />
 
 	<div class="admin-grid">
 		<section class="surface-lg admin-card">
@@ -506,134 +343,6 @@
 		margin-top: 0.1875rem;
 		font-size: 0.6875rem;
 		color: var(--color-muted);
-	}
-
-	.domain-list {
-		margin-top: 1rem;
-	}
-
-	.domain-item {
-		padding: 1rem 0;
-	}
-
-	.domain-item + .domain-item {
-		box-shadow: inset 0 1px 0 var(--color-line);
-	}
-
-	.domain-head {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 0.75rem;
-	}
-
-	.domain-name {
-		font-size: 0.9375rem;
-		font-weight: 500;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.domain-sub {
-		margin-top: 0.125rem;
-		font-size: 0.75rem;
-		color: var(--color-muted);
-	}
-
-	.chips {
-		display: flex;
-		gap: 0.3rem;
-		flex-shrink: 0;
-	}
-
-	.chip {
-		padding: 0.0625rem 0.4375rem;
-		border-radius: 9999px;
-		font-size: 0.6875rem;
-		color: var(--color-muted);
-		background: var(--color-surface-muted);
-	}
-
-	.chip-on {
-		color: var(--color-text-secondary);
-	}
-
-	.chip-ok {
-		color: var(--tone-good-fg);
-		background: var(--tone-good-bg);
-	}
-
-	.domain-controls {
-		display: flex;
-		align-items: flex-end;
-		justify-content: space-between;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		margin-top: 0.875rem;
-	}
-
-	.control {
-		display: flex;
-		flex-direction: column;
-		gap: 0.25rem;
-		min-width: 0;
-		flex: 1;
-	}
-
-	.control-label {
-		font-size: 0.6875rem;
-		color: var(--color-muted);
-	}
-
-	.control select {
-		max-width: 100%;
-		padding: 0.4375rem 0.625rem;
-		border-radius: 0.5rem;
-		font-size: 0.8125rem;
-		color: var(--color-text-secondary);
-		background: var(--color-surface-muted);
-		outline: none;
-		cursor: pointer;
-	}
-
-	.control-actions {
-		display: flex;
-		gap: 0.25rem;
-	}
-
-	.hint {
-		display: flex;
-		align-items: flex-start;
-		gap: 0.375rem;
-		margin-top: 0.5rem;
-		font-size: 0.75rem;
-		line-height: 1.5;
-		color: var(--color-muted);
-	}
-
-	.connect-block {
-		margin-top: 1.25rem;
-		padding-top: 1rem;
-		box-shadow: inset 0 1px 0 var(--color-line);
-	}
-
-	.connect-title {
-		font-size: 0.75rem;
-		font-weight: 500;
-		color: var(--color-muted);
-	}
-
-	.connect-list {
-		margin-top: 0.625rem;
-	}
-
-	.connect-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		padding: 0.5rem 0;
 	}
 
 	.admin-input {

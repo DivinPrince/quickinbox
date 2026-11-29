@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { D1Database, R2Bucket } from '@cloudflare/workers-types';
 import { chunkIds } from './d1-chunks';
-import { resolveInboundRoute } from './domains';
+import { resolveInboundRecipients } from './domains';
 import { labelsForEmails, rememberSenders, setThreadLabels } from './labels';
 import { deleteEmailsPermanently } from './mail-store';
 
@@ -69,5 +69,5 @@ test('bulk label, spam and delete actions accept more than 100 messages', async 
 test('inbound routing accepts a mailing with more than 100 recipients', async () => {
 	const { db } = strictD1();
 	const recipients = Array.from({ length: 150 }, (_, i) => `person${i}@example.com`);
-	assert.equal(await resolveInboundRoute(db, recipients), null);
+	assert.deepEqual(await resolveInboundRecipients(db, recipients, 'resend'), recipients.map(() => ({ kind: 'unknown' })));
 });

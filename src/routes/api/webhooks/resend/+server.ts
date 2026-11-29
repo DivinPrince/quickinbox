@@ -45,10 +45,9 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 		request.headers.get('svix-id') ?? request.headers.get('webhook-id') ?? crypto.randomUUID();
 
 	// Resend retries; only the first claim of an id does the work.
-	const claimed = await claimWebhookEvent(db, eventId, event.type);
-	if (!claimed) {
-		return text('Duplicate event ignored', { status: 200 });
-	}
+	const claim = await claimWebhookEvent(db, eventId, event.type);
+	if (claim.kind === 'done') return text('Duplicate event ignored');
+	if (claim.kind !== 'claimed') return text('Delivery still processing', { status: 503 });
 
 	try {
 		const client = getResendClient(platform);
@@ -65,14 +64,18 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				TELEGRAM_THREAD_ID: platform?.env.TELEGRAM_THREAD_ID,
 				APP_URL: platform?.env.APP_URL,
 				TYPESAFE_API_KEY: platform?.env.TYPESAFE_API_KEY,
+				RESEND_FORWARDING_HOST: platform?.env.RESEND_FORWARDING_HOST,
 				waitUntil: platform?.ctx ? (promise) => platform.ctx.waitUntil(promise) : undefined
 			},
 			client
 		);
+		const completed = await db.prepare('UPDATE webhook_events SET lease = NULL, lease_expires_at = NULL WHERE id = ? AND lease = ?')
+			.bind(eventId, claim.lease).run();
+		if (!completed.meta.changes) return text('Delivery is being retried', { status: 503 });
 		return json({ ok: true, ...outcome });
 	} catch (error) {
 		// Release the claim so Resend's retry can succeed.
-		await db.prepare('DELETE FROM webhook_events WHERE id = ?').bind(eventId).run();
+		await db.prepare('DELETE FROM webhook_events WHERE id = ? AND lease = ?').bind(eventId, claim.lease).run();
 		console.error('Webhook handling failed', event.type, error);
 		return json(
 			{ error: error instanceof Error ? error.message : 'Webhook handling failed' },
