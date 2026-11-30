@@ -48,7 +48,6 @@ export type ComposeInput = {
 	inReplyTo?: string | null;
 	references?: string | null;
 	replyToEmailId?: string | null;
-	/** Reply-To header for this message; the sender's own address when unset. */
 	replyToAddress?: string | null;
 	attachments?: OutboundAttachmentInput[];
 	/** Forward-all can legitimately combine the per-message attachment sets. */
@@ -246,7 +245,6 @@ async function composeFingerprint(from: MailAddress, input: ComposeInput): Promi
 			text: input.text?.trim() ?? '',
 			html: input.html?.trim() ?? '',
 			inReplyTo: input.inReplyTo ?? null,
-			// Only when set, so fingerprints of sends without one are unchanged.
 			...(input.replyToAddress ? { replyTo: input.replyToAddress } : {}),
 			attachments
 		})

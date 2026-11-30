@@ -12,7 +12,6 @@ export type OutboundMailInput = {
 	html?: string;
 	inReplyTo?: string | null;
 	references?: string | null;
-	/** Where replies go; the sender's own address when unset. */
 	replyToAddress?: string;
 	headers?: Record<string, string>;
 	attachments?: OutboundAttachmentInput[];

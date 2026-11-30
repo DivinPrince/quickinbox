@@ -21,10 +21,6 @@ export function parseEmailIdentity(value: string): EmailIdentity {
 	};
 }
 
-/**
- * Whether `value` is exactly one bare address (`name@example.com`): no display
- * name, list, whitespace or line break, so it is safe to place in a header.
- */
 export function isSingleEmailAddress(value: string): boolean {
 	return value.length <= 254 && /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(value);
 }

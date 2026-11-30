@@ -22,7 +22,6 @@ type SendMailBody = {
 	subject?: string;
 	text?: string;
 	html?: string;
-	/** One bare address replies should go to, instead of the sender's own. */
 	replyTo?: string;
 	attachments?: OutboundAttachmentInput[];
 };
