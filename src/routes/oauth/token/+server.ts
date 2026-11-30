@@ -1,12 +1,13 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
 import { checkRateLimit } from '$lib/server/auth';
 import {
-	consumeAuthorizationCode,
 	deleteExpiredCodes,
+	discardAuthorizationCode,
 	issueGrant,
 	isValidCodeVerifier,
 	mcpResourceUri,
 	OAuthError,
+	readAuthorizationCode,
 	refreshGrant,
 	verifyPkce
 } from '$lib/server/oauth';
@@ -50,25 +51,30 @@ export const POST: RequestHandler = async ({ request, platform, url, getClientAd
 				if (!isValidCodeVerifier(params.code_verifier)) {
 					throw new OAuthError('invalid_request', 'code_verifier is required (PKCE)');
 				}
-				const code = await consumeAuthorizationCode(db, params.code);
+				const code = await readAuthorizationCode(db, params.code);
 				if (!code) throw new OAuthError('invalid_grant', 'Authorization code is invalid or expired');
+				const rejectCode = async (error: OAuthError) => {
+					await discardAuthorizationCode(db, code.code_hash);
+					throw error;
+				};
 				if (code.client_id !== clientId) {
-					throw new OAuthError('invalid_grant', 'Authorization code was issued to a different client');
+					await rejectCode(new OAuthError('invalid_grant', 'Authorization code was issued to a different client'));
 				}
 				if (params.redirect_uri !== undefined && params.redirect_uri !== code.redirect_uri) {
-					throw new OAuthError('invalid_grant', 'redirect_uri does not match the authorization request');
+					await rejectCode(new OAuthError('invalid_grant', 'redirect_uri does not match the authorization request'));
 				}
 				if (!(await verifyPkce(params.code_verifier, code.code_challenge))) {
-					throw new OAuthError('invalid_grant', 'PKCE verification failed');
+					await rejectCode(new OAuthError('invalid_grant', 'PKCE verification failed'));
 				}
 				if (params.resource && params.resource !== code.resource) {
-					throw new OAuthError('invalid_target', `This server issues tokens for ${mcpResourceUri(url.origin)} only`);
+					await rejectCode(new OAuthError('invalid_target', `This server issues tokens for ${mcpResourceUri(url.origin)} only`));
 				}
 				const tokens = await issueGrant(db, {
 					clientId,
 					userId: code.user_id,
 					scope: code.scope,
-					resource: code.resource
+					resource: code.resource,
+					codeHash: code.code_hash
 				});
 				// Cheap housekeeping while we are here.
 				void deleteExpiredCodes(db).catch(() => {});
