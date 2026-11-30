@@ -33,6 +33,48 @@
 	let roleError = $state('');
 	let changingRole = $state<string | null>(null);
 
+	let resetTarget = $state<{ id: string; name: string } | null>(null);
+	let temporaryPassword = $state('');
+	let resetError = $state('');
+	let resettingPassword = $state(false);
+
+	function startPasswordReset(userId: string, userName: string) {
+		resetTarget = { id: userId, name: userName };
+		temporaryPassword = '';
+		resetError = '';
+	}
+
+	function cancelPasswordReset() {
+		resetTarget = null;
+		temporaryPassword = '';
+		resetError = '';
+	}
+
+	async function resetPassword(event: SubmitEvent) {
+		event.preventDefault();
+		if (!resetTarget) return;
+		resetError = '';
+		resettingPassword = true;
+
+		try {
+			const res = await fetch(`/api/admin/users/${resetTarget.id}`, {
+				method: 'PATCH',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ temporaryPassword })
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => ({}));
+				resetError = body.error ?? t('admin.couldNotResetPassword');
+				return;
+			}
+			window.location.reload();
+		} catch {
+			resetError = t('common.networkError');
+		} finally {
+			resettingPassword = false;
+		}
+	}
+
 	function devicePlatform(value: string | null) {
 		if (value === 'ios') return t('settings.ios');
 		if (value === 'android') return t('settings.android');
@@ -221,7 +263,17 @@
 						{#if user.id !== data.user?.id}
 							<button
 								type="button"
-								class="user-delete"
+								class="user-icon-button"
+								title={t('admin.resetPasswordNamed', { name: user.name })}
+								aria-label={t('admin.resetPasswordNamed', { name: user.name })}
+								disabled={resettingPassword}
+								onclick={() => startPasswordReset(user.id, user.name)}
+							>
+								<Icon name="lock-password-line" size={16} />
+							</button>
+							<button
+								type="button"
+								class="user-icon-button user-delete"
 								title={t('admin.deleteNamed', { name: user.name })}
 								aria-label={t('admin.deleteNamed', { name: user.name })}
 								disabled={deletingUser === user.id}
@@ -233,6 +285,32 @@
 					</li>
 				{/each}
 			</ul>
+			{#if resetTarget}
+				<form class="reset-form" onsubmit={resetPassword}>
+					<p class="user-name">{t('admin.resetPasswordNamed', { name: resetTarget.name })}</p>
+					<p class="role-hint">{t('admin.resetPasswordHint')}</p>
+					<input
+						type="text"
+						bind:value={temporaryPassword}
+						required
+						minlength="8"
+						maxlength="1024"
+						autocomplete="off"
+						aria-label={t('admin.temporaryPassword')}
+						placeholder={t('admin.temporaryPassword')}
+						class="admin-input"
+					/>
+					{#if resetError}<p class="error">{resetError}</p>{/if}
+					<div class="reset-actions">
+						<button type="submit" disabled={resettingPassword} class="btn-primary">
+							{resettingPassword ? t('common.saving') : t('admin.resetPassword')}
+						</button>
+						<button type="button" class="btn-ghost" disabled={resettingPassword} onclick={cancelPasswordReset}>
+							{t('common.cancel')}
+						</button>
+					</div>
+				</form>
+			{/if}
 			{#if roleError}<p class="error">{roleError}</p>{/if}
 			{#if deleteError}<p class="error">{deleteError}</p>{/if}
 		</section>
@@ -467,7 +545,7 @@
 		color: var(--color-muted);
 	}
 
-	.user-delete {
+	.user-icon-button {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -483,26 +561,44 @@
 		transition: color 0.15s, background 0.15s;
 	}
 
-	.user-delete:hover:not(:disabled) {
-		color: var(--color-danger);
+	.user-icon-button:hover:not(:disabled) {
+		color: var(--color-text);
 		background: var(--color-surface-muted);
 	}
 
-	.user-delete:focus-visible {
+	.user-delete:hover:not(:disabled) {
+		color: var(--color-danger);
+	}
+
+	.user-icon-button:focus-visible {
 		outline: none;
 		box-shadow: 0 0 0 3px var(--color-focus-halo);
 	}
 
-	.user-delete:disabled {
+	.user-icon-button:disabled {
 		opacity: 0.4;
 		cursor: default;
 	}
 
 	@media (max-width: 900px) {
-		.user-delete {
+		.user-icon-button {
 			width: var(--touch-target);
 			height: var(--touch-target);
 		}
+	}
+
+	.reset-form {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: 0.75rem;
+		padding-top: 0.75rem;
+		box-shadow: inset 0 1px 0 var(--color-line);
+	}
+
+	.reset-actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-wrap: wrap;
 	}
 
 	.error {

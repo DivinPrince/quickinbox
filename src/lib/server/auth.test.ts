@@ -6,10 +6,11 @@ import {
 	completeFirstLogin,
 	deleteUser,
 	getAuthenticatedSession,
+	resetUserPassword,
 	setUserAdmin,
 	setUserPassword
 } from './auth';
-import { hashPassword } from './crypto';
+import { hashPassword, verifyPassword } from './crypto';
 import { hasPushSubscription, savePushSubscription } from './push-notifications';
 import { createTestDb, insertTestUser, type Sqlite } from './test-db';
 
@@ -340,7 +341,8 @@ describe('completeFirstLogin', () => {
 
 		await completeFirstLogin(db, actor.id, {
 			name: 'Ada Lovelace',
-			password: 'correct-horse'
+			password: 'correct-horse',
+			sessionId: 'session-1'
 		});
 
 		assert.match(statements[0], /must_change_password = 0/);
@@ -370,7 +372,8 @@ describe('completeFirstLogin', () => {
 			() =>
 				completeFirstLogin(db, actor.id, {
 					name: actor.name,
-					password: 'correct-horse'
+					password: 'correct-horse',
+					sessionId: 'session-1'
 				}),
 			/setup is already complete/
 		);
@@ -396,9 +399,117 @@ describe('completeFirstLogin', () => {
 			() =>
 				completeFirstLogin(db, actor.id, {
 					name: actor.name,
-					password: 'temporary-password'
+					password: 'temporary-password',
+					sessionId: 'session-1'
 				}),
 			/different from the temporary password/
+		);
+	});
+});
+
+const REVOKED_AFTER_PASSWORD_CHANGE = ['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes', 'push_subscriptions'];
+
+function mockPasswordDb(options: { updateChanges: number }) {
+	const batches: { sql: string; args: unknown[] }[][] = [];
+	const runs: { sql: string; args: unknown[] }[] = [];
+
+	const db = {
+		prepare(sql: string) {
+			return {
+				bind(...args: unknown[]) {
+					return {
+						sql,
+						args,
+						async run() {
+							runs.push({ sql, args });
+							return { meta: { changes: sql.startsWith('UPDATE users') ? options.updateChanges : 0 } };
+						}
+					};
+				}
+			};
+		},
+		async batch(statements: { sql: string; args: unknown[] }[]) {
+			batches.push(statements.map(({ sql, args }) => ({ sql, args })));
+			return statements.map(({ sql }) => ({
+				results: [],
+				meta: { changes: sql.startsWith('UPDATE users') ? options.updateChanges : 0 }
+			}));
+		}
+	} as unknown as D1Database;
+
+	return { db, batches, runs };
+}
+
+describe('resetUserPassword', () => {
+	test('sets the temporary password, requires setup and revokes access in one batch', async () => {
+		const { db, batches, runs } = mockPasswordDb({ updateChanges: 1 });
+
+		await resetUserPassword(db, actor, targetRow.id, 'temporary-pass');
+
+		assert.equal(runs.length, 0, 'nothing is written outside the batch');
+		assert.equal(batches.length, 1);
+		const [update, ...revocations] = batches[0];
+		assert.match(update.sql, /^UPDATE users SET password_hash = \?, must_change_password = 1 WHERE id = \?$/);
+		assert.equal(update.args[1], targetRow.id);
+		assert.ok(await verifyPassword('temporary-pass', update.args[0] as string));
+		assert.deepEqual(
+			revocations.map(({ sql }) => sql.match(/^DELETE FROM (\w+) WHERE user_id = \?$/)?.[1]),
+			REVOKED_AFTER_PASSWORD_CHANGE
+		);
+		for (const { args } of revocations) assert.deepEqual(args, [targetRow.id]);
+	});
+
+	test('refuses to reset your own password', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, actor, actor.id, 'temporary-pass'),
+			/your own password/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('refuses a non-admin actor', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, { ...actor, is_admin: false }, targetRow.id, 'temporary-pass'),
+			/Only admins/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('refuses passwords outside 8 to 1024 characters', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(() => resetUserPassword(db, actor, targetRow.id, 'short'), /at least 8/);
+		await assert.rejects(
+			() => resetUserPassword(db, actor, targetRow.id, 'x'.repeat(1025)),
+			/1024 characters or fewer/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('reports a missing user', async () => {
+		const { db } = mockPasswordDb({ updateChanges: 0 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, actor, 'no-such-user', 'temporary-pass'),
+			/User not found/
+		);
+	});
+});
+
+describe('setUserPassword', () => {
+	test('revokes every sign-in, pairing code and push subscription', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await setUserPassword(db, targetRow.id, 'new-password');
+
+		assert.equal(batches.length, 1);
+		assert.deepEqual(
+			batches[0].map(({ sql }) => sql.match(/^DELETE FROM (\w+) WHERE user_id = \?$/)?.[1]),
+			REVOKED_AFTER_PASSWORD_CHANGE
 		);
 	});
 });
@@ -477,6 +588,9 @@ describe('password changes revoke push subscriptions', () => {
 		sqlite
 			.query('UPDATE users SET must_change_password = 1, password_hash = ? WHERE id = ?')
 			.run(await hashPassword('temporary-password'), id);
+		sqlite
+			.query('INSERT INTO sessions (id, user_id, token_hash, expires_at) VALUES (?, ?, ?, ?)')
+			.run(`session-${id}`, id, `token-${id}`, '2999-01-01T00:00:00.000Z');
 	}
 
 	test('setUserPassword deletes only that user\'s subscriptions, with the session revocation', async () => {
@@ -516,7 +630,7 @@ describe('password changes revoke push subscriptions', () => {
 		await savePushSubscription(db, 'user-1', subscription(laptop));
 		const recorded = recordBatches(db);
 
-		await completeFirstLogin(recorded.db, 'user-1', { name: 'Ada', password: 'a-new-password' });
+		await completeFirstLogin(recorded.db, 'user-1', { name: 'Ada', password: 'a-new-password', sessionId: 'session-user-1' });
 
 		assert.deepEqual(pushEndpoints(sqlite, 'user-1'), []);
 		assert.equal(recorded.batches.length, 1);
@@ -546,9 +660,26 @@ describe('password changes revoke push subscriptions', () => {
 		} as unknown as D1Database;
 
 		await assert.rejects(
-			() => completeFirstLogin(racing, 'user-1', { name: 'Ada', password: 'a-new-password' }),
+			() => completeFirstLogin(racing, 'user-1', { name: 'Ada', password: 'a-new-password', sessionId: 'session-user-1' }),
 			/setup is already complete/
 		);
 		assert.deepEqual(pushEndpoints(sqlite, 'user-1'), [laptop]);
+	});
+});
+
+describe('completeFirstLogin after a reset', () => {
+	test('refuses a setup request whose session the reset deleted', async () => {
+		const { db, sqlite } = createTestDb();
+		insertTestUser(sqlite, 'user-1');
+		sqlite
+			.query('UPDATE users SET must_change_password = 1, password_hash = ? WHERE id = ?')
+			.run(await hashPassword('new-temporary-password'), 'user-1');
+
+		await assert.rejects(
+			() => completeFirstLogin(db, 'user-1', { name: 'Ada', password: 'attacker-choice', sessionId: 'revoked-session' }),
+			/setup is already complete/
+		);
+		const [row] = sqlite.query('SELECT must_change_password FROM users WHERE id = ?').all('user-1');
+		assert.equal(row.must_change_password, 1);
 	});
 });

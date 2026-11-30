@@ -425,19 +425,56 @@ export async function setUserPassword(
 	}
 
 	// Password rotation must cut off every login path, including long-lived keys.
-	await db.batch([
+	await db.batch(revokeAccessAfterPasswordChange(db, userId));
+}
+
+function revokeAccessAfterPasswordChange(db: D1Database, userId: string) {
+	return [
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId),
+		db.prepare('DELETE FROM pairing_codes WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId)
+	];
+}
+
+export async function resetUserPassword(
+	db: D1Database,
+	actor: User,
+	targetId: string,
+	temporaryPassword: string
+): Promise<void> {
+	if (!actor.is_admin) {
+		throw new Error('Only admins can reset passwords');
+	}
+	if (actor.id === targetId) {
+		throw new Error('You cannot reset your own password from Admin');
+	}
+	if (temporaryPassword.length < 8) {
+		throw new Error('Password must be at least 8 characters');
+	}
+	if (temporaryPassword.length > 1024) {
+		throw new Error('Password must be 1024 characters or fewer');
+	}
+
+	const password_hash = await hashPassword(temporaryPassword);
+	const [updated] = await db.batch([
+		db
+			.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?')
+			.bind(password_hash, targetId),
+		...revokeAccessAfterPasswordChange(db, targetId)
 	]);
+
+	if ((updated.meta.changes ?? 0) === 0) {
+		throw new Error('User not found');
+	}
 }
 
 export async function completeFirstLogin(
 	db: D1Database,
 	userId: string,
-	input: { name: string; password: string }
+	input: { name: string; password: string; sessionId: string }
 ): Promise<void> {
 	const name = input.name.trim();
 	if (!name) {
@@ -472,9 +509,10 @@ export async function completeFirstLogin(
 			.prepare(
 				`UPDATE users
 				 SET name = ?, password_hash = ?, must_change_password = 0
-				 WHERE id = ? AND must_change_password = 1`
+				 WHERE id = ? AND must_change_password = 1 AND password_hash = ?
+				   AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`
 			)
-			.bind(name, password_hash, userId),
+			.bind(name, password_hash, userId, current.password_hash, input.sessionId, userId),
 		db
 			.prepare(
 				`DELETE FROM sessions
