@@ -154,11 +154,6 @@ export async function setCatchallUser(
 	return !!result.meta.changes;
 }
 
-/**
- * Turn a domain's receiving on, or off to make it send-only. Like the
- * catch-all, it waits for any pending setup approval, and it bumps the routing
- * revision so a delivery resolved against the old setting is not applied.
- */
 export async function setDomainReceivesMail(
 	db: D1Database,
 	domainId: string,
@@ -356,7 +351,6 @@ export async function resolveInboundRecipients(db: D1Database, values: string[],
 	return addresses.map((address) => {
 		const domain = rows.get(domainOf(address) ?? '');
 		if (!domain) return { kind: 'unknown' } as const;
-		// Refused before any provider or address match: nothing is stored for it.
 		if (domain.receives_mail === 0) return { kind: 'send_only' } as const;
 		if (domain.disconnected_at || (domain.inbound_provider_kind
 			? domain.inbound_provider_kind !== provider
