@@ -600,18 +600,34 @@ export type TokenResponse = {
 	scope: string;
 };
 
+/**
+ * The conditions ride on the INSERT itself, not a read before it: a password
+ * reset or first-login setup can commit between any two statements, and a
+ * grant written after its revocation would otherwise outlive it. No grant is
+ * written for a user who must finish first-login setup, nor to replace a
+ * grant (`rotatedFromId`) that has since been deleted.
+ */
 async function insertGrant(
 	db: D1Database,
-	input: { clientId: string; userId: string; scope: OAuthScope[]; resource: string; familyId: string }
+	input: {
+		clientId: string;
+		userId: string;
+		scope: OAuthScope[];
+		resource: string;
+		familyId: string;
+		rotatedFromId?: string;
+	}
 ): Promise<TokenResponse> {
 	const accessToken = randomToken(ACCESS_TOKEN_PREFIX);
 	const refreshToken = randomToken(REFRESH_TOKEN_PREFIX);
 	const now = Date.now();
-	await db
+	const inserted = await db
 		.prepare(
 			`INSERT INTO oauth_grants
 			 (id, family_id, client_id, user_id, scope, resource, access_hash, refresh_hash, access_expires_at, refresh_expires_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			 WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND must_change_password = 0)
+			 ${input.rotatedFromId ? 'AND EXISTS (SELECT 1 FROM oauth_grants WHERE id = ?)' : ''}`
 		)
 		.bind(
 			crypto.randomUUID(),
@@ -624,9 +640,14 @@ async function insertGrant(
 			await hashToken(refreshToken),
 			new Date(now + ACCESS_TOKEN_TTL_MS).toISOString(),
 			new Date(now + REFRESH_TOKEN_TTL_MS).toISOString(),
-			new Date(now).toISOString()
+			new Date(now).toISOString(),
+			input.userId,
+			...(input.rotatedFromId ? [input.rotatedFromId] : [])
 		)
 		.run();
+	if ((inserted.meta.changes ?? 0) === 0) {
+		throw new OAuthError('invalid_grant', 'This login is no longer valid; sign in again');
+	}
 	return {
 		access_token: accessToken,
 		token_type: 'Bearer',
@@ -712,7 +733,8 @@ export async function refreshGrant(
 		userId: row.user_id,
 		scope,
 		resource: row.resource,
-		familyId: row.family_id
+		familyId: row.family_id,
+		rotatedFromId: row.id
 	});
 }
 

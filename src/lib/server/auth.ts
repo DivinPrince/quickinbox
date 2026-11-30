@@ -474,26 +474,21 @@ export async function completeFirstLogin(
 				 WHERE id = ? AND must_change_password = 1`
 			)
 			.bind(name, password_hash, userId),
-		db
-			.prepare(
-				`DELETE FROM sessions
-				 WHERE user_id = ?
-				   AND EXISTS (
-					SELECT 1 FROM users
-					WHERE id = ? AND password_hash = ? AND must_change_password = 0
-				   )`
-			)
-			.bind(userId, userId, password_hash),
-		db
-			.prepare(
-				`DELETE FROM api_tokens
-				 WHERE user_id = ?
-				   AND EXISTS (
-					SELECT 1 FROM users
-					WHERE id = ? AND password_hash = ? AND must_change_password = 0
-				   )`
-			)
-			.bind(userId, userId, password_hash)
+		// Every way in that existed before setup finished goes, including one
+		// minted by a request that raced the password change that put the user
+		// into setup — but only if the UPDATE above took effect.
+		...['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes'].map((table) =>
+			db
+				.prepare(
+					`DELETE FROM ${table}
+					 WHERE user_id = ?
+					   AND EXISTS (
+						SELECT 1 FROM users
+						WHERE id = ? AND password_hash = ? AND must_change_password = 0
+					   )`
+				)
+				.bind(userId, userId, password_hash)
+		)
 	]);
 
 	if ((result.meta.changes ?? 0) === 0) {
