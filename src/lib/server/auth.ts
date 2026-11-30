@@ -430,8 +430,6 @@ export async function setUserPassword(
 		db.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId),
-		// Notifications carry sender and subject; a browser signed in before the
-		// change must opt in again rather than keep showing new mail.
 		db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId)
 	]);
 }
@@ -497,7 +495,6 @@ export async function completeFirstLogin(
 				   )`
 			)
 			.bind(userId, userId, password_hash),
-		// Browsers subscribed before setup must opt in again after signing in.
 		db
 			.prepare(
 				`DELETE FROM push_subscriptions
