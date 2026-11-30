@@ -425,16 +425,17 @@ export async function setUserPassword(
 	}
 
 	// Password rotation must cut off every login path, including long-lived keys.
-	await db.batch(revokeLoginPaths(db, userId));
+	await db.batch(revokeAccessAfterPasswordChange(db, userId));
 }
 
-function revokeLoginPaths(db: D1Database, userId: string) {
+function revokeAccessAfterPasswordChange(db: D1Database, userId: string) {
 	return [
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId),
-		db.prepare('DELETE FROM pairing_codes WHERE user_id = ?').bind(userId)
+		db.prepare('DELETE FROM pairing_codes WHERE user_id = ?').bind(userId),
+		db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId)
 	];
 }
 
@@ -462,7 +463,7 @@ export async function resetUserPassword(
 		db
 			.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?')
 			.bind(password_hash, targetId),
-		...revokeLoginPaths(db, targetId)
+		...revokeAccessAfterPasswordChange(db, targetId)
 	]);
 
 	if ((updated.meta.changes ?? 0) === 0) {
@@ -524,6 +525,16 @@ export async function completeFirstLogin(
 		db
 			.prepare(
 				`DELETE FROM api_tokens
+				 WHERE user_id = ?
+				   AND EXISTS (
+					SELECT 1 FROM users
+					WHERE id = ? AND password_hash = ? AND must_change_password = 0
+				   )`
+			)
+			.bind(userId, userId, password_hash),
+		db
+			.prepare(
+				`DELETE FROM push_subscriptions
 				 WHERE user_id = ?
 				   AND EXISTS (
 					SELECT 1 FROM users
