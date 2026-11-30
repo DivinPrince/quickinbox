@@ -435,7 +435,8 @@ export async function setUserPassword(
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').bind(userId),
-		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId)
+		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId),
+		db.prepare('DELETE FROM push_subscriptions WHERE user_id = ?').bind(userId)
 	]);
 }
 
@@ -480,7 +481,7 @@ export async function completeFirstLogin(
 				 WHERE id = ? AND must_change_password = 1`
 			)
 			.bind(name, password_hash, userId),
-		...['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes'].map((table) =>
+		...['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes', 'push_subscriptions'].map((table) =>
 			db
 				.prepare(
 					`DELETE FROM ${table}
