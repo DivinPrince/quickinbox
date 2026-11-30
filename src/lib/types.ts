@@ -66,6 +66,8 @@ export type Domain = {
 	inbound_provider?: EmailProviderKind | null;
 	outbound_provider?: EmailProviderKind | null;
 	disconnected_at?: string | null;
+	/** False for a send-only domain, which refuses all inbound mail. */
+	receives_mail?: boolean;
 };
 
 /** Which mail backend this deploy is configured to use. */

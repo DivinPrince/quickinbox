@@ -157,6 +157,11 @@
 		},
 		"mxBadge": "MX conflict",
 		"legacyRouting": "Legacy routing",
+		"receivesMail": "Receives mail",
+		"receivesMailOn": "On",
+		"sendOnly": "Off (send-only)",
+		"sendOnlyHint": "This domain only sends. Mail sent to it is refused and never stored. Publish an MX record with priority 0 and mail server \".\" (null MX) so senders get an immediate bounce.",
+		"sendOnlyConfirm": "Make {domain} send-only? Mail sent to it will be refused and not stored. Sending keeps working, and you can turn receiving back on later.",
 		"legacyUnpinned": "This upgraded domain still uses the original compatibility routing. Check the current provider before pinning it in Quickinbox.",
 		"importSkipped": "Some reviewed domains changed before import and were skipped: {names}. Recheck the list."
 	},

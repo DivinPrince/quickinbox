@@ -157,6 +157,11 @@
 		},
 		"mxBadge": "Conflit MX",
 		"legacyRouting": "Routage historique",
+		"receivesMail": "Reçoit du courrier",
+		"receivesMailOn": "Oui",
+		"sendOnly": "Non (envoi uniquement)",
+		"sendOnlyHint": "Ce domaine envoie uniquement. Le courrier qui lui est adressé est refusé et jamais enregistré. Publiez un enregistrement MX de priorité 0 avec le serveur « . » (MX nul) pour que les expéditeurs reçoivent un rejet immédiat.",
+		"sendOnlyConfirm": "Passer {domain} en envoi uniquement ? Le courrier qui lui est adressé sera refusé et non enregistré. L’envoi continue de fonctionner et vous pourrez réactiver la réception plus tard.",
 		"legacyUnpinned": "Ce domaine utilise toujours le routage de compatibilité. Vérifiez le fournisseur actuel avant de le fixer dans Quickinbox.",
 		"importSkipped": "Ces domaines ont changé avant l’import et ont été ignorés : {names}. Revérifiez la liste."
 	},

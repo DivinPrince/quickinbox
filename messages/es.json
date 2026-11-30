@@ -157,6 +157,11 @@
 		},
 		"mxBadge": "Conflicto MX",
 		"legacyRouting": "Ruta anterior",
+		"receivesMail": "Recibe correo",
+		"receivesMailOn": "Sí",
+		"sendOnly": "No (solo envío)",
+		"sendOnlyHint": "Este dominio solo envía. El correo dirigido a él se rechaza y nunca se guarda. Publica un registro MX con prioridad 0 y servidor \".\" (MX nulo) para que los remitentes reciban un rebote inmediato.",
+		"sendOnlyConfirm": "¿Hacer que {domain} sea solo de envío? El correo dirigido a él se rechazará y no se guardará. El envío sigue funcionando y puedes volver a activar la recepción más adelante.",
 		"legacyUnpinned": "Este dominio sigue usando el enrutamiento de compatibilidad. Comprueba el proveedor actual antes de fijarlo en Quickinbox.",
 		"importSkipped": "Estos dominios cambiaron antes de importar y se omitieron: {names}. Vuelve a comprobar la lista."
 	},

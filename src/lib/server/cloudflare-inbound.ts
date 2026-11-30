@@ -42,6 +42,10 @@ export async function handleCloudflareInbound(
 ): Promise<void> {
 	const envelopeTo = parseEmailAddress(message.to);
 	const [destination] = await resolveInboundRecipients(env.DB, [envelopeTo], 'cloudflare', env.legacyProvider);
+	if (destination?.kind === 'send_only') {
+		message.setReject('This domain does not accept mail');
+		return;
+	}
 	if (destination?.kind !== 'owned') {
 		message.setReject('This recipient is not configured for Cloudflare on this Worker');
 		return;

@@ -136,6 +136,10 @@ async function handleInboundEmail(
 	const subject = received.subject?.trim() || '(no subject)';
 	const destinations = await resolveInboundRecipients(env.DB, recipients, 'resend');
 	const owned = destinations.filter((destination) => destination.kind === 'owned');
+	if (!owned.length && destinations.every((destination) => destination.kind === 'send_only')) {
+		// Acknowledged so Resend stops retrying; nothing is stored.
+		return { handled: true, note: `Dropped ${providerId}: send-only domain` };
+	}
 	if (!owned.length && destinations.some((destination) => destination.kind === 'wrong_provider')) {
 		throw new Error('No impacted recipient is configured to receive through Resend');
 	}

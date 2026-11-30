@@ -56,6 +56,10 @@ export async function handleNightmailInbound(
 	const body = bodyText ?? (bodyHtml ? stripHtml(bodyHtml) : null);
 	const destinations = await resolveInboundRecipients(env.DB, recipients, 'nightmail');
 	const owned = destinations.filter((destination) => destination.kind === 'owned');
+	if (!owned.length && destinations.every((destination) => destination.kind === 'send_only')) {
+		// Acknowledged so Nightmail stops retrying; nothing is stored.
+		return { handled: true, note: `Dropped ${delivery.id}: send-only domain` };
+	}
 	if (!owned.length && destinations.some((destination) => destination.kind === 'wrong_provider')) {
 		throw new Error('No recipient is configured to receive through Nightmail');
 	}

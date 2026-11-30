@@ -146,10 +146,19 @@
 	}
 </script>
 
-{#snippet directionsPanel(inspection: SetupInspection, interactive: boolean)}
+{#snippet directionsPanel(inspection: SetupInspection, interactive: boolean, sendOnly: boolean)}
 	<div class="steps">
 		{#each directions as direction, index (direction)}
 			{@const step = inspection[direction]}
+			{#if direction === 'inbound' && sendOnly}
+			<section class="step">
+				<header class="line">
+					<h3>{index + 1}. {label(direction)}</h3>
+					<span class="pill good">{label('sendOnly')}</span>
+				</header>
+				<p>{label('sendOnlyHint')}</p>
+			</section>
+			{:else}
 			<section class="step" class:conflict={step.state === 'conflict'}>
 				<header class="line">
 					<h3>{index + 1}. {label(direction)} · {providerName(step.provider)}</h3>
@@ -195,6 +204,7 @@
 					</div>
 				{/if}
 			</section>
+			{/if}
 		{/each}
 	</div>
 {/snippet}
@@ -229,7 +239,7 @@
 		{/if}
 		{#if view}
 			{#if !domain.disconnected_at}
-				{@render directionsPanel(view, true)}
+				{@render directionsPanel(view, true, domain.receives_mail === false)}
 				{#if view.authority}<p>{label('dnsHost', { host: view.authority.host || view.authority.servers.join(', '), name: view.authority.name })}</p>{/if}
 				<p class="delivery"><Icon name="information-line" size={15} /> {label('delivery')}</p>
 				<details>
@@ -247,6 +257,19 @@
 							}}>
 								<option value="">{t('admin.nobodyHold')}</option>
 								{#each users as user (user.id)}<option value={user.id}>{user.name} — {user.email}</option>{/each}
+							</select>
+						</label>
+						<label><small>{label('receivesMail')}</small>
+							<select disabled={busy} value={domain.receives_mail === false ? 'off' : 'on'} onchange={(event) => {
+								const receivesMail = event.currentTarget.value === 'on';
+								if (!receivesMail && !confirm(label('sendOnlyConfirm', { domain: domain!.name }))) {
+									event.currentTarget.value = 'on';
+									return;
+								}
+								void act(async () => { await request({ intent: 'receiving', domainId: domain!.id, receivesMail }); await invalidateAll(); });
+							}}>
+								<option value="on">{label('receivesMailOn')}</option>
+								<option value="off">{label('sendOnly')}</option>
 							</select>
 						</label>
 						{#each directions as direction}
@@ -289,7 +312,11 @@
 					{:else}
 						<div class="actions badges">
 							{#each directions as direction}
-								<span class="pill">{label(direction)} · {direction === 'inbound' && !item.inbound_provider ? label('legacyRouting') : providerName(displayProvider(item, direction))} · {label((direction === 'inbound' ? item.receiving_enabled : item.sending_enabled) ? 'lastVerified' : 'notVerified')}</span>
+								{#if direction === 'inbound' && item.receives_mail === false}
+									<span class="pill">{label(direction)} · {label('sendOnly')}</span>
+								{:else}
+									<span class="pill">{label(direction)} · {direction === 'inbound' && !item.inbound_provider ? label('legacyRouting') : providerName(displayProvider(item, direction))} · {label((direction === 'inbound' ? item.receiving_enabled : item.sending_enabled) ? 'lastVerified' : 'notVerified')}</span>
+								{/if}
 							{/each}
 						</div>
 					{/if}
@@ -308,7 +335,7 @@
 		<form onsubmit={saveDomain}>
 			{#if discovered}
 				<p>{label('discoveryComplete', { domain: discovered.selection.name })}</p>
-				{@render directionsPanel(discovered.view, false)}
+				{@render directionsPanel(discovered.view, false, false)}
 				{#if copied}<p class="success" role="status">{label('copied')}</p>{/if}
 			{:else}
 				<p>{label('addHint')}</p>
