@@ -19,7 +19,7 @@ function setupError(code: SetupErrorCode, status: number) {
 }
 
 export const POST: RequestHandler = async ({ request, locals, cookies, platform }) => {
-	if (!locals.user || locals.authMethod !== 'session') {
+	if (!locals.user || locals.authMethod !== 'session' || !locals.currentSessionId) {
 		return setupError('unauthorized', 401);
 	}
 	if (!locals.user.must_change_password) {
@@ -67,7 +67,8 @@ export const POST: RequestHandler = async ({ request, locals, cookies, platform 
 	try {
 		await completeFirstLogin(db, locals.user.id, {
 			name: body.name,
-			password: body.password
+			password: body.password,
+			sessionId: locals.currentSessionId
 		});
 		cookies.delete(SESSION_COOKIE, { path: '/' });
 		return json({ ok: true });

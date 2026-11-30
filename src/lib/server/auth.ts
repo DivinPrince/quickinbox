@@ -474,7 +474,7 @@ export async function resetUserPassword(
 export async function completeFirstLogin(
 	db: D1Database,
 	userId: string,
-	input: { name: string; password: string }
+	input: { name: string; password: string; sessionId: string }
 ): Promise<void> {
 	const name = input.name.trim();
 	if (!name) {
@@ -509,9 +509,10 @@ export async function completeFirstLogin(
 			.prepare(
 				`UPDATE users
 				 SET name = ?, password_hash = ?, must_change_password = 0
-				 WHERE id = ? AND must_change_password = 1 AND password_hash = ?`
+				 WHERE id = ? AND must_change_password = 1 AND password_hash = ?
+				   AND EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`
 			)
-			.bind(name, password_hash, userId, current.password_hash),
+			.bind(name, password_hash, userId, current.password_hash, input.sessionId, userId),
 		db
 			.prepare(
 				`DELETE FROM sessions
