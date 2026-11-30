@@ -123,8 +123,9 @@ leave its MX and routing rules alone until you have a separate cutover plan.
    bunx wrangler secret put NIGHTMAIL_API_KEY
    ```
 
-2. **For receiving**, grant the runtime key Read access to inbound messages and
-   attachments. In Nightmail, choose the hostname you're adding to Quickinbox as
+2. **For receiving**, set `NIGHTMAIL_API_KEY` to a workspace key with Read access
+   to inbound messages, attachments, and inboxes for the domain. In Nightmail,
+   choose the hostname you're adding to Quickinbox as
    the receiving host itself. Enable receiving with the catch-all set to create
    addresses, and publish the Nightmail MX for that hostname when you're ready.
    Leave any existing MX in place until you've planned the cutover.
@@ -248,8 +249,12 @@ approval: the provider might already have applied it.
   same workspace as the runtime key; Quickinbox checks the workspace with
   `/v1/me`. The setup key allows Quickinbox to create and verify the sending
   domain, select the receiving host, and enable receiving with the catch-all
-  set to create addresses. Quickinbox doesn't force activation or write MX
-  records. Create the inbound webhook and save its signing secret manually.
+  set to create addresses. If an enabled domain already uses a different
+  catch-all policy, change it in Nightmail so you can review the impact first.
+  Quickinbox doesn't force activation or write MX records. Create the inbound
+  webhook and save its signing secret manually. Keep the setup key while you
+  need automated inbound inspection, which requires the workspace's Receiving
+  rules write permission even to read the current state.
   Nightmail only exposes the final four characters of the URL, so Quickinbox
   checks the display name and suffix but can't confirm the actual URL or the
   signing secret. Test delivery before relying on it.
@@ -291,8 +296,9 @@ approval: the provider might already have applied it.
 
 Back up D1, then apply any pending migrations, including `0031_managed_domains.sql`
 and `0032_nightmail_provider.sql`, before starting the new Worker. The migrations
-preserve domain IDs, mailbox ownership, mail, and status. Keep your existing
-runtime bindings and credentials.
+preserve domain IDs, mailbox ownership, mail, and status. Migration `0032` also
+copies any provider choices written by the preceding Worker between migration
+and deployment. Keep your existing runtime bindings and credentials.
 
 Pinned domains stay on their saved providers. With `EMAIL_PROVIDER` unset, new
 domains preselect Nightmail while unpinned legacy domains keep the original

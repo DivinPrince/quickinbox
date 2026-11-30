@@ -1126,7 +1126,8 @@ function printNextSteps(state) {
 		log(`  ${n++}. Create an inbound webhook in Nightmail → ${state.publicUrl ?? 'https://<worker>'}/api/webhooks/nightmail`);
 		log('     Use the full webhook URL as its display name; subscribe to message.received for every address.');
 		log('     Save the signing secret (shown once):');
-		log('     bunx wrangler secret put NIGHTMAIL_WEBHOOK_SECRET && bun run deploy');
+		log('     bunx wrangler secret put NIGHTMAIL_WEBHOOK_SECRET');
+		log(`     Set APP_URL to ${state.publicUrl ?? 'the public Worker URL'} with bunx wrangler secret put APP_URL, then run bun run deploy.`);
 		log(`  ${n++}. Open ${app}, create the admin, then add ${state.domain} from Admin → Domains.`);
 	} else if (state.provider === 'cloudflare') {
 		if (state.useAddresses && state.deployed) {

@@ -1,14 +1,15 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { insertAttachmentBytes, type InboundFile } from './attachments';
+import { insertAttachmentBytes, listAttachments, type InboundFile } from './attachments';
 import { scheduleInboundClassification } from './classify';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_EMAIL } from './constants';
 import { recordUnroutedEmail, resolveInboundRecipients } from './domains';
 import { parseEmailAddress } from './email-address';
 import { stripHtml } from './html';
 import { inboundAttachmentMetadata, type WebhookOutcome } from './inbound';
-import { hasInboundDelivery, insertEmail } from './mail-store';
+import { insertEmail } from './mail-store';
 import type { NightmailClient, NightmailInboundMessage } from './nightmail';
 import type { PushNotificationEnv } from './push-notifications';
+import { sha256Hex } from './send-attempts';
 import { formatReferences, normalizeMessageId } from './send-mail';
 import { scheduleTelegramNotification, type StoredAttachment, type TelegramNotificationEnv } from './telegram-notify';
 
@@ -44,7 +45,7 @@ export async function handleNightmailInbound(
 	client: NightmailClient
 ): Promise<WebhookOutcome> {
 	const message = await client.getInboundMessage(delivery.id);
-	const recipients = recipientsFor(message, delivery);
+	const recipients = await recipientsFor(message, delivery, client);
 	if (!recipients.length) throw new Error('Nightmail did not report a recipient');
 	const sender = { name: message.from?.name?.trim() || null, address: parseEmailAddress(message.from?.address ?? '') };
 	const from = sender.address;
@@ -67,10 +68,13 @@ export async function handleNightmailInbound(
 		return { handled: true, note: recorded ? `Stored ${delivery.id} as unrouted` : `Already unrouted ${delivery.id}` };
 	}
 
-	let files: Promise<InboundFile[]> | undefined;
+	const downloads = new Map<string, Promise<InboundFile | null>>();
 	for (const { route, address, domainId, revision } of owned) {
 		const key = JSON.stringify(['nightmail', delivery.id, address]);
-		if (await hasInboundDelivery(env.DB, key)) continue;
+		const storedDelivery = () => env.DB.prepare('SELECT id, user_id, inbound_completed_at FROM emails WHERE inbound_delivery_key = ?')
+			.bind(key).first<{ id: string; user_id: string; inbound_completed_at: string | null }>();
+		const existing = await storedDelivery();
+		if (existing?.inbound_completed_at) continue;
 		if (!route) {
 			const recorded = await recordUnroutedEmail(env.DB, {
 				providerId: key, from, to: address, subject, domainId, routingRevision: revision,
@@ -79,7 +83,7 @@ export async function handleNightmailInbound(
 			if (recorded) scheduleTelegramNotification(env, { from, to: address, subject, body, unrouted: true });
 			continue;
 		}
-		const emailId = await insertEmail(env.DB, {
+		const emailId = existing?.id ?? await insertEmail(env.DB, {
 			userId: route.userId,
 			direction: 'inbound',
 			from,
@@ -98,57 +102,67 @@ export async function handleNightmailInbound(
 			transport: 'nightmail',
 			inboundDelivery: { key, revision }
 		});
-		if (!emailId) continue;
+		const saved = emailId ? existing ?? { id: emailId, user_id: route.userId, inbound_completed_at: null } : await storedDelivery();
+		if (!saved || saved.inbound_completed_at) continue;
 
 		const stored: StoredAttachment[] = [];
-		for (const file of await (files ??= readNightmailFiles(client, message))) {
+		for (const part of (message.attachments ?? []).slice(0, MAX_ATTACHMENTS_PER_EMAIL)) {
+			if (part.size > MAX_ATTACHMENT_BYTES) continue;
+			const id = await sha256Hex(JSON.stringify([saved.id, part.id]));
+			if (await env.DB.prepare('SELECT 1 FROM email_attachments WHERE id = ?').bind(id).first()) continue;
 			try {
-				await insertAttachmentBytes(env.DB, env.ATTACHMENTS, emailId, file);
+				let download = downloads.get(part.id);
+				if (!download) {
+					download = readNightmailFile(client, message.id, part);
+					downloads.set(part.id, download);
+				}
+				const file = await download;
+				if (!file) continue;
+				await insertAttachmentBytes(env.DB, env.ATTACHMENTS, saved.id, file, id);
 				stored.push({ filename: file.filename, sizeBytes: file.bytes.byteLength, contentType: file.type, bytes: file.bytes });
 			} catch (error) {
-				console.error('Failed to store inbound Nightmail attachment', delivery.id, error);
+				console.error('Failed to process inbound Nightmail attachment', delivery.id, part.id, error);
 			}
 		}
+		const attachmentNames = (await listAttachments(env.DB, saved.id)).map((part) => part.filename);
+		const completed = await env.DB.prepare("UPDATE emails SET inbound_completed_at = datetime('now') WHERE id = ? AND inbound_completed_at IS NULL").bind(saved.id).run();
+		if (!completed.meta.changes) continue;
 		scheduleInboundClassification(env, {
-			emailId,
-			userId: route.userId,
+			emailId: saved.id,
+			userId: saved.user_id,
 			from,
 			fromName: sender.name,
 			to: route.address,
 			subject,
 			bodyText,
-			attachmentNames: stored.map((attachment) => attachment.filename),
+			attachmentNames,
 			telegram: { from: sender.name ? `${sender.name} <${from}>` : from, to: route.address, subject, body, attachments: stored }
 		});
 	}
 	return { handled: true, note: `Processed ${delivery.id} for ${owned.length} owned recipient(s)` };
 }
 
-function recipientsFor(message: NightmailInboundMessage, delivery: NightmailDelivery): string[] {
-	const addressed = delivery.addressId && message.addresses?.find((entry) => entry.id === delivery.addressId)?.address;
-	if (addressed) return [addressed];
+async function recipientsFor(message: NightmailInboundMessage, delivery: NightmailDelivery, client: NightmailClient): Promise<string[]> {
+	if (delivery.addressId) {
+		const addressed = message.addresses?.find((entry) => entry.id === delivery.addressId)?.address;
+		if (addressed) return [addressed];
+		if (!delivery.recipient) {
+			const target = await client.getInboundAddress(delivery.addressId);
+			return target.id === delivery.addressId && target.address ? [target.address] : [];
+		}
+	}
 	if (delivery.recipient) return [delivery.recipient];
 	const addresses = message.addresses?.map((entry) => entry.address) ?? [];
 	return addresses.length ? addresses : message.envelopeTo ?? [];
 }
 
-/** One bad attachment must not cost the message, so failures are skipped. */
-async function readNightmailFiles(client: NightmailClient, message: NightmailInboundMessage): Promise<InboundFile[]> {
-	const files: InboundFile[] = [];
-	for (const attachment of (message.attachments ?? []).slice(0, MAX_ATTACHMENTS_PER_EMAIL)) {
-		if (attachment.size > MAX_ATTACHMENT_BYTES) continue;
-		try {
-			const bytes = await client.downloadAttachment(message.id, attachment.id);
-			if (!bytes.byteLength || bytes.byteLength > MAX_ATTACHMENT_BYTES) continue;
-			files.push({
-				filename: attachment.filename || 'attachment',
-				type: attachment.contentType || 'application/octet-stream',
-				bytes,
-				...inboundAttachmentMetadata({ disposition: attachment.disposition, contentId: attachment.contentId })
-			});
-		} catch (error) {
-			console.error('Failed to download inbound Nightmail attachment', message.id, attachment.id, error);
-		}
-	}
-	return files;
+async function readNightmailFile(client: NightmailClient, messageId: string, part: NonNullable<NightmailInboundMessage['attachments']>[number]): Promise<InboundFile | null> {
+	const bytes = await client.downloadAttachment(messageId, part.id);
+	if (!bytes.byteLength || bytes.byteLength > MAX_ATTACHMENT_BYTES) return null;
+	return {
+		filename: part.filename || 'attachment',
+		type: part.contentType || 'application/octet-stream',
+		bytes,
+		...inboundAttachmentMetadata({ disposition: part.disposition, contentId: part.contentId })
+	};
 }

@@ -185,13 +185,15 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 			const runtimeKey = env.NIGHTMAIL_API_KEY;
 			const setupKey = env.NIGHTMAIL_SETUP_API_KEY;
 			const [identity, runtimeIdentity] = await Promise.all([
-				setupKey ? client.me().catch(() => null) : null,
+				client.me().catch(() => null),
 				runtimeKey && runtimeKey !== readKey ? createNightmailClient(runtimeKey).me().catch(() => null) : null
 			]);
 			const account = identity?.workspaceId;
-			const sameWorkspace = Boolean(account && account === runtimeIdentity?.workspaceId);
-			const grant = Boolean(setupKey && account && allowWrites && !mismatch && (!runtimeKey || runtimeKey === readKey || sameWorkspace));
-			const runtimeReady = Boolean(runtimeKey && (runtimeKey === readKey || sameWorkspace));
+			const runtime = runtimeKey === readKey ? identity : runtimeIdentity;
+			const sameWorkspace = Boolean(account && account === runtime?.workspaceId);
+			const grant = Boolean(setupKey && account && allowWrites && !mismatch && (!runtimeKey || sameWorkspace));
+			const runtimeDomainAllowed = sameWorkspace && Array.isArray(runtime?.domains) &&
+				(!runtime.domains.length || runtime.domains.some((scope) => name === scope || name.endsWith(`.${scope}`)));
 			const hostedMx = dns.mx ?? [];
 			const inboundDomain = receiving && remote && !mismatch ? await client.getInboundDomain(remote.id).catch((error: unknown) => {
 				result.inbound.state = denied(error) ? 'permission' : 'unavailable';
@@ -209,13 +211,23 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 				else if (remote && !mismatch) {
 					step.reference = remote.id;
 					if (enabled && inboundDomain.catchAll === 'create_address' && receivingRecords.length) {
-						const suffix = nightmailWebhook?.slice(-4);
-						const hook = suffix && env.NIGHTMAIL_WEBHOOK_SECRET && runtimeReady && (await client.listInboundWebhooks().catch(() => []))
-							.some((row) => row.name === nightmailWebhook && !row.paused && row.addressIds == null && row.eventTypes?.includes('message.received') &&
-								['nightmail', 'bane', 'inbound'].includes(row.format) && row.url?.endsWith(suffix));
 						if (inboundDomain.status !== 'active' || !mxMatches(hostedMx, receivingRecords)) { step.state = 'dns'; step.reason = 'nightmailDnsIn'; }
-						else if (!hook) step.reason = 'nightmailWebhook';
-						else { step.state = 'done'; step.reason = 'nightmailReadyIn'; }
+						else {
+							step.reason = 'nightmailWebhook';
+							const suffix = nightmailWebhook?.slice(-4);
+							if (suffix && env.NIGHTMAIL_WEBHOOK_SECRET && runtimeDomainAllowed && runtime?.permissions?.includes('read')) {
+								try {
+									const hooks = await client.listInboundWebhooks();
+									if (hooks.some((row) => row.name === nightmailWebhook && !row.paused && row.addressIds == null &&
+										row.eventTypes?.includes('message.received') && ['nightmail', 'bane', 'inbound'].includes(row.format) && row.url?.endsWith(suffix))) {
+										step.state = 'done'; step.reason = 'nightmailReadyIn';
+									}
+								} catch (error) {
+									step.state = denied(error) ? 'permission' : 'unavailable';
+									step.reason = 'nightmailWebhookCheckFailed';
+								}
+							}
+						}
 					}
 				}
 			}
@@ -225,7 +237,7 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 					.map((record) => dnsRecord(name, record)).filter((record): record is DnsRecord => !!record);
 				step.reference = remote.id;
 				if (remote.sending !== 'verified') { step.state = step.records.length ? 'dns' : 'manual'; step.reason = step.records.length ? 'nightmailDnsOut' : 'nightmailManualOut'; }
-				else if (runtimeReady) { step.state = 'done'; step.reason = 'nightmailReadyOut'; }
+				else if (runtimeDomainAllowed && runtime?.permissions?.includes('send')) { step.state = 'done'; step.reason = 'nightmailReadyOut'; }
 				else { step.state = 'permission'; step.reason = 'nightmailSendKey'; }
 			}
 			if (mismatch) for (const step of steps.filter((step) => step.state !== 'conflict')) { step.state = 'conflict'; step.reason = 'referenceConflict'; }

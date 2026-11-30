@@ -318,7 +318,7 @@
 						{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}
 					</select>
 				</label>
-				<label class="toggle"><input type="checkbox" bind:checked={split} disabled={busy} onchange={() => { outbound = split ? providers.find((provider) => provider !== inbound)! : inbound; }} /> {label('split')}</label>
+				<label class="toggle"><input type="checkbox" bind:checked={split} disabled={busy} onchange={(event) => { outbound = event.currentTarget.checked ? providers.find((provider) => provider !== inbound)! : inbound; }} /> {label('split')}</label>
 				{#if split}<label><small>{label('sendingProvider')}</small>
 					<select bind:value={outbound} disabled={busy}>{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}</select>
 				</label>{/if}

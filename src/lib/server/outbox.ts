@@ -257,7 +257,7 @@ async function composeFingerprint(from: MailAddress, input: ComposeInput): Promi
  */
 export function providerRefused(error: unknown): boolean {
 	if (!(error instanceof ProviderError)) return false;
-	if (error.code === 'E_RATE_LIMIT_EXCEEDED' || error.code === 'attachment_upload_failed') return true;
+	if (['E_RATE_LIMIT_EXCEEDED', 'attachment_upload_failed', 'nightmail_screen_unavailable'].includes(error.code)) return true;
 	return error.status >= 400 && error.status < 500 && error.code !== 'send_failed';
 }
 

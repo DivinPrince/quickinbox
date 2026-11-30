@@ -89,6 +89,7 @@ function toProviderDomain(domain: NightmailDomain): ProviderDomain {
 function wrapNightmailError(error: unknown): ProviderError {
 	if (error instanceof ProviderError) return error;
 	if (error instanceof NightmailError) {
+		if (error.status === 503 && error.code === 'CONTENT_SCREEN_UNAVAILABLE') return new ProviderError(503, 'nightmail_screen_unavailable', error.message);
 		return error.code === 'IDEMPOTENCY_IN_PROGRESS'
 			? new ProviderError(503, error.code, 'Nightmail is still processing this send')
 			: new ProviderError(error.status, error.code, error.message);

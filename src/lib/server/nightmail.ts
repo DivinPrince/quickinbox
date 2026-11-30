@@ -205,12 +205,16 @@ export function createNightmailClient(apiKey: string) {
 			return list<NightmailInboundWebhook>('/v1/inbound/webhooks', { limit: '100' });
 		},
 
-		async me(): Promise<{ workspaceId: string }> {
-			return request<{ workspaceId: string }>('/v1/me');
+		async me() {
+			return request<{ workspaceId: string; permissions: string[]; domains: string[] }>('/v1/me');
 		},
 
 		async getInboundMessage(messageId: string): Promise<NightmailInboundMessage> {
 			return request<NightmailInboundMessage>(`/v1/inbound/messages/${id(messageId)}?includeHtml=true`);
+		},
+
+		async getInboundAddress(addressId: string) {
+			return request<{ id: string; address: string }>(`/v1/inbound/addresses/${id(addressId)}`);
 		},
 
 		/** The download URL is presigned, so the bytes are fetched without the bearer token. */

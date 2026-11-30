@@ -34,7 +34,8 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 		if (change.direction === 'inbound') view.operations = view.operations.filter((operation) => !['cf-enable', 'add-dns'].includes(operation.action));
 		const step = view[change.direction];
 		const previousProvider = currentProvider(env, domain, change.direction);
-		const manualSending = change.direction === 'outbound' && ['permission', 'manual'].includes(step.state) && runtimeConfigured(env, change.provider);
+		const manualSending = change.direction === 'outbound' && change.provider !== 'nightmail' &&
+			['permission', 'manual'].includes(step.state) && runtimeConfigured(env, change.provider);
 		if ((previousProvider !== change.provider || change.direction === 'inbound' && !domain.inbound_provider) && (step.state === 'done' && step.reference || manualSending)) {
 			view.operations.push({ action: change.direction === 'inbound' ? 'switch-inbound' : 'switch-outbound', direction: change.direction,
 				provider: change.provider, previousProvider, ...(change.direction === 'inbound' && pinOutbound ? { pinOutbound } : {}),
@@ -49,8 +50,9 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 		if (domain.outbound_provider && !domain.outbound_active && view.outbound.state === 'done' && view.outbound.reference) {
 			view.operations.push({ action: 'activate-outbound', direction: 'outbound', provider: view.outbound.provider,
 				resource: view.outbound.reference, current: [], proposed: view.outbound.proposed, records: view.outbound.records });
-		} else if (domain.outbound_provider && !domain.outbound_active && (view.outbound.state === 'permission' || view.outbound.state === 'manual') &&
-			runtimeConfigured(env, domain.outbound_provider) && !view.operations.some((op) => ['resend-create', 'resend-enable', 'nightmail-create'].includes(op.action))) {
+		} else if (domain.outbound_provider && domain.outbound_provider !== 'nightmail' && !domain.outbound_active &&
+			(view.outbound.state === 'permission' || view.outbound.state === 'manual') && runtimeConfigured(env, domain.outbound_provider) &&
+			!view.operations.some((op) => ['resend-create', 'resend-enable'].includes(op.action))) {
 			view.operations.push({ action: 'activate-outbound-manual', direction: 'outbound', provider: domain.outbound_provider,
 				...(view.outbound.reference ? { resource: view.outbound.reference } : {}), current: [], proposed: [], records: view.outbound.records });
 		}

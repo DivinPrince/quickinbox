@@ -47,31 +47,32 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 	if (claim.kind === 'done') return text('Duplicate event ignored');
 	if (claim.kind !== 'claimed') return text('Delivery still processing', { status: 503 });
 
-	try {
-		const outcome = await handleNightmailInbound(
-			delivery,
-			{
-				DB: db,
-				ATTACHMENTS: bucket,
-				VAPID_PUBLIC_KEY: platform?.env.VAPID_PUBLIC_KEY,
-				VAPID_PRIVATE_KEY: platform?.env.VAPID_PRIVATE_KEY,
-				VAPID_SUBJECT: platform?.env.VAPID_SUBJECT,
-				TELEGRAM_BOT_TOKEN: platform?.env.TELEGRAM_BOT_TOKEN,
-				TELEGRAM_CHAT_ID: platform?.env.TELEGRAM_CHAT_ID,
-				TELEGRAM_THREAD_ID: platform?.env.TELEGRAM_THREAD_ID,
-				APP_URL: platform?.env.APP_URL,
-				TYPESAFE_API_KEY: platform?.env.TYPESAFE_API_KEY,
-				waitUntil: platform?.ctx ? (promise) => platform.ctx.waitUntil(promise) : undefined
-			},
-			createNightmailClient(apiKey)
-		);
+	const deliveryTask = handleNightmailInbound(
+		delivery,
+		{
+			DB: db,
+			ATTACHMENTS: bucket,
+			VAPID_PUBLIC_KEY: platform?.env.VAPID_PUBLIC_KEY,
+			VAPID_PRIVATE_KEY: platform?.env.VAPID_PRIVATE_KEY,
+			VAPID_SUBJECT: platform?.env.VAPID_SUBJECT,
+			TELEGRAM_BOT_TOKEN: platform?.env.TELEGRAM_BOT_TOKEN,
+			TELEGRAM_CHAT_ID: platform?.env.TELEGRAM_CHAT_ID,
+			TELEGRAM_THREAD_ID: platform?.env.TELEGRAM_THREAD_ID,
+			APP_URL: platform?.env.APP_URL,
+			TYPESAFE_API_KEY: platform?.env.TYPESAFE_API_KEY,
+			waitUntil: platform?.ctx ? (promise) => platform.ctx.waitUntil(promise) : undefined
+		},
+		createNightmailClient(apiKey)
+	).then(async (outcome) => {
 		const completed = await db.prepare('UPDATE webhook_events SET lease = NULL, lease_expires_at = NULL WHERE id = ? AND lease = ?')
 			.bind(eventId, claim.lease).run();
 		if (!completed.meta.changes) return text('Delivery is being retried', { status: 503 });
 		return json({ ok: true, ...outcome });
-	} catch (error) {
+	}).catch(async (error) => {
 		await db.prepare('DELETE FROM webhook_events WHERE id = ? AND lease = ?').bind(eventId, claim.lease).run();
 		console.error('Nightmail webhook handling failed', type, error);
 		return json({ error: error instanceof Error ? error.message : 'Webhook handling failed' }, { status: 500 });
-	}
+	});
+	platform?.ctx?.waitUntil(deliveryTask);
+	return deliveryTask;
 };

@@ -55,9 +55,12 @@ function mockNightmail(options: {
 	domain?: NightmailDomain | null;
 	inbound?: NightmailInboundDomain | null;
 	webhooks?: NightmailInboundWebhook[];
+	webhookStatus?: number;
 	message?: NightmailInboundMessage;
 	downloads?: Record<string, number>;
 	workspace?: Record<string, string>;
+	scopes?: { permissions: string[]; domains: string[] };
+	resolvedAddress?: string;
 	denyInboundDomain?: boolean;
 	send?: (call: Call) => Response;
 	upload?: (call: Call) => Response;
@@ -88,7 +91,8 @@ function mockNightmail(options: {
 		const path = url.pathname;
 		if (path === '/v1/attachments' && method === 'POST') return options.upload?.(call) ?? Response.json({ id: `att_${calls.filter((c) => c.path === path).length}` }, { status: 201 });
 		if (path === '/v1/emails/send' && method === 'POST') return options.send?.(call) ?? Response.json({ id: 'em_sent', status: 'queued', simulated: false }, { status: 202 });
-		if (path === '/v1/me') return Response.json({ workspaceId: options.workspace?.[apiKey] ?? 'ws_one' });
+		if (path === '/v1/me') return Response.json({ workspaceId: options.workspace?.[apiKey] ?? 'ws_one',
+			...(apiKey === 'fake-nightmail' && options.scopes ? options.scopes : { permissions: ['read', 'send'], domains: [] }) });
 		if (path === '/v1/domains' && method === 'GET') return Response.json({ data: domain ? [domain] : [], nextCursor: null });
 		if (path === '/v1/domains' && method === 'POST') {
 			assert.equal(domain, null);
@@ -110,8 +114,9 @@ function mockNightmail(options: {
 				dns: domain.dns.filter((r) => r.purpose === 'receiving').map((r) => ({ type: 'MX' as const, name: r.name, value: r.value, priority: r.priority! })) };
 			return Response.json(inbound, { status: 202 });
 		}
-		if (path === '/v1/inbound/webhooks') return Response.json({ data: options.webhooks ?? [], nextCursor: null });
+		if (path === '/v1/inbound/webhooks') return options.webhookStatus ? error(options.webhookStatus, 'TEST_ERROR') : Response.json({ data: options.webhooks ?? [], nextCursor: null });
 		if (options.message && path === `/v1/inbound/messages/${options.message.id}`) return Response.json(options.message);
+		if (options.resolvedAddress && path === '/v1/inbound/addresses/mbx_ada') return Response.json({ id: 'mbx_ada', address: options.resolvedAddress });
 		const part = /^\/v1\/inbound\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(path);
 		if (part) return Response.json({ url: `https://files.nightmail.invalid/${part[1]}`, expiresAt: '' });
 		throw new Error(`Unexpected mocked request ${method} ${url.hostname}${path}`);
@@ -159,10 +164,10 @@ test('retries keep the Idempotency-Key, refused sends retry and in-progress send
 	const { db, platform, env } = fixture();
 	const { address } = await sender(db, 'night.invalid', 'nightmail', 'nightmail');
 	let refuse = true;
-	const refused = mockNightmail({ send: () => refuse ? Response.json({ error: { code: 'VALIDATION_ERROR', message: 'Bad recipient' } }, { status: 422 }) : Response.json({ id: 'em_retry' }, { status: 202 }) });
+	const refused = mockNightmail({ send: () => refuse ? Response.json({ error: { code: 'CONTENT_SCREEN_UNAVAILABLE', message: 'Screening unavailable' } }, { status: 503 }) : Response.json({ id: 'em_retry' }, { status: 202 }) });
 	try {
 		const input = { ...compose, fromAddressId: address.id, idempotencyKey: 'retry-key-0002' };
-		await assert.rejects(sendAndStore(env, outboundProviderFor(platform), admin, input), /Bad recipient/);
+		await assert.rejects(sendAndStore(env, outboundProviderFor(platform), admin, input), /Screening unavailable/);
 		refuse = false;
 		assert.equal((await sendAndStore(env, outboundProviderFor(platform), admin, input)).providerId, 'em_retry');
 		const keys = refused.calls.filter((c) => c.path === '/v1/emails/send').map((c) => c.key);
@@ -216,7 +221,9 @@ test('webhook verifies Standard Webhooks signatures before reading the message',
 	const { db, env, sqlite } = fixture();
 	await sender(db, 'night.invalid', 'nightmail', 'nightmail');
 	const event = JSON.stringify({ id: 'evt_1', type: 'message.received', messageId: 'msg_in_1', addressId: 'mbx_ada' });
-	const upstream = mockNightmail({ message: inboundMessage() });
+	const upstream = mockNightmail({
+		message: inboundMessage({ addresses: undefined, envelopeTo: undefined }), resolvedAddress: 'ada@night.invalid'
+	});
 	try {
 		assert.equal((await deliver(env, await signedRequest(event))).status, 503);
 		env.NIGHTMAIL_WEBHOOK_SECRET = webhookSecret;
@@ -228,6 +235,7 @@ test('webhook verifies Standard Webhooks signatures before reading the message',
 
 		const accepted = await deliver(env, await signedRequest(event));
 		assert.equal(accepted.status, 200);
+		assert.equal(upstream.calls.some((c) => c.path === '/v1/inbound/addresses/mbx_ada'), true);
 		assert.equal(await (await deliver(env, await signedRequest(event))).text(), 'Duplicate event ignored');
 		assert.equal((await deliver(env, await signedRequest(event, { id: 'evt_hook_2' }))).status, 200);
 		assert.equal((await deliver(env, await signedRequest(JSON.stringify({ type: 'message.sent', messageId: 'msg_in_1' }), { id: 'evt_hook_3' }))).status, 200);
@@ -256,6 +264,29 @@ test('inbound stores the body first and keeps the attachments that do arrive', a
 		assert.equal(stored.length, 1);
 		assert.equal(upstream.calls.some((c) => c.path.endsWith('/att_huge')), false);
 	} finally { upstream.restore(); }
+});
+
+test('a webhook retry resumes a stored body without downloading an already-stored part', async () => {
+	const { db, env, sqlite, stored } = fixture();
+	env.NIGHTMAIL_WEBHOOK_SECRET = webhookSecret;
+	await sender(db, 'night.invalid', 'nightmail', 'nightmail');
+	const attachment = (id: string) => ({ id, filename: `${id}.txt`, contentType: 'text/plain', size: 10, disposition: 'attachment', contentId: null });
+	const event = JSON.stringify({ type: 'message.received', messageId: 'msg_in_1', addressId: 'mbx_ada' });
+	const first = mockNightmail({ message: inboundMessage({ attachments: [attachment('att_first')] }) });
+	try {
+		assert.equal((await deliver(env, await signedRequest(event))).status, 200);
+		assert.equal(stored.length, 1);
+	} finally { first.restore(); }
+
+	sqlite.exec("UPDATE emails SET inbound_completed_at = NULL; UPDATE webhook_events SET lease = 'interrupted', lease_expires_at = 0;");
+	const retry = mockNightmail({ message: inboundMessage({ attachments: [attachment('att_first'), attachment('att_second')] }) });
+	try {
+		assert.equal((await deliver(env, await signedRequest(event))).status, 200);
+		assert.deepEqual(sqlite.query('SELECT body_text, inbound_completed_at IS NOT NULL AS completed FROM emails').all(), [{ body_text: 'Thursday?', completed: 1 }]);
+		assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments ORDER BY filename').all(), [{ filename: 'att_first.txt' }, { filename: 'att_second.txt' }]);
+		assert.equal(retry.calls.some((c) => c.path.endsWith('/att_first')), false);
+		assert.equal(stored.length, 2);
+	} finally { retry.restore(); }
 });
 
 test('setup discovers, creates and enables Nightmail without touching existing MX', async () => {
@@ -318,6 +349,15 @@ test('setup discovers, creates and enables Nightmail without touching existing M
 		assert.deepEqual([saved.outbound_provider, saved.outbound_ref, saved.outbound_active], ['nightmail', 'dom_night', 1]);
 		assert.equal(live.writes().length, 0);
 	} finally { live.restore(); }
+	for (const [webhookStatus, state] of [[403, 'permission'], [503, 'unavailable']] as const) {
+		const approvalDenied = mockNightmail({ name: domain.name, mx: ['10 inbound.nightmail.invalid.'], domain: ready, webhookStatus,
+			inbound: { id: 'dom_night', name: domain.name, status: 'active', catchAll: 'create_address', mx: null,
+				dns: [{ type: 'MX', name: domain.name, value: 'inbound.nightmail.invalid', priority: 10 }] } });
+		try {
+			const view = await setupView(env, domain);
+			assert.deepEqual([view.inbound.state, view.inbound.reason, view.outbound.state], [state, 'nightmailWebhookCheckFailed', 'done']);
+		} finally { approvalDenied.restore(); }
+	}
 
 	const mismatched = mockNightmail({ name: domain.name, domain: ready, workspace: { 'fake-setup': 'ws_two' } });
 	try {
@@ -325,6 +365,17 @@ test('setup discovers, creates and enables Nightmail without touching existing M
 		assert.equal(view.outbound.reason, 'nightmailSendKey');
 		assert.equal(view.operations.some((op) => op.action.startsWith('nightmail-')), false);
 	} finally { mismatched.restore(); }
+	for (const scopes of [{ permissions: ['read'], domains: [] }, { permissions: ['read', 'send'], domains: ['other.invalid'] }]) {
+		const limited = mockNightmail({ name: domain.name, domain: ready, scopes });
+		try {
+			const view = await setupView(env, domain);
+			assert.equal(view.outbound.reason, 'nightmailSendKey');
+			assert.equal(view.operations.some((op) => op.action.startsWith('activate-outbound')), false);
+			const previous = { ...domain, outbound_provider: 'resend' as const };
+			const change = await setupView(env, previous, { direction: 'outbound', provider: 'nightmail' });
+			assert.equal(change.operations.some((op) => op.action === 'switch-outbound'), false);
+		} finally { limited.restore(); }
+	}
 
 	delete env.NIGHTMAIL_SETUP_API_KEY;
 	const restricted = mockNightmail({ name: domain.name, domain: ready, denyInboundDomain: true });
@@ -369,4 +420,17 @@ test('Nightmail as the default leaves unpinned legacy domains on their original 
 	assert.deepEqual((await resolveInboundRecipients(db, ['ada@legacy.invalid', 'ada@cf.invalid'], 'resend', 'nightmail')).map((r) => r.kind), ['owned', 'owned']);
 	env.EMAIL_PROVIDER = 'cloudflare';
 	assert.equal((await outboundProviderFor(platform)(resendFrom)).kind, 'cloudflare');
+});
+
+test('provider pins written by the previous Worker after migration remain effective', async () => {
+	const { db, sqlite } = fixture();
+	sqlite.exec("INSERT INTO domains (id, name, inbound_provider, outbound_provider) VALUES ('old', 'old.invalid', 'cloudflare', 'resend')");
+	const before = await getDomain(db, 'old');
+	assert.deepEqual([before?.inbound_provider, before?.outbound_provider], ['cloudflare', 'resend']);
+	sqlite.exec("UPDATE domains SET inbound_provider = 'resend' WHERE id = 'old'");
+	const after = await getDomain(db, 'old');
+	assert.deepEqual([after?.inbound_provider, after?.outbound_provider], ['resend', 'resend']);
+	sqlite.exec("UPDATE domains SET inbound_provider_kind = 'nightmail' WHERE id = 'old'; UPDATE domains SET outbound_provider = 'cloudflare' WHERE id = 'old'");
+	const split = await getDomain(db, 'old');
+	assert.deepEqual([split?.inbound_provider, split?.outbound_provider], ['nightmail', 'cloudflare']);
 });
