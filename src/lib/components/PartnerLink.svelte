@@ -1,9 +1,10 @@
 <script lang="ts">
+	import nightmailDark from '$lib/assets/nightmail-logo-1024-dark.svg';
+	import nightmailLight from '$lib/assets/nightmail-logo-1024-light.svg';
 	import { APP_NAME } from '$lib/constants';
 	import type { EmailProviderKind } from '$lib/types';
 	import CloudflareMark from './CloudflareMark.svelte';
 	import Logo from './Logo.svelte';
-	import NightmailMark from './NightmailMark.svelte';
 	import ResendMark from './ResendMark.svelte';
 
 	let {
@@ -34,8 +35,9 @@
 				<CloudflareMark {size} />
 			</span>
 		{:else if kind === 'nightmail'}
-			<span class="mark" title="Nightmail">
-				<NightmailMark {size} />
+			<span class="nightmail-mark" title="Nightmail">
+				<img class="nightmail-light" src={nightmailLight} width="32" height="32" alt="Nightmail" />
+				<img class="nightmail-dark" src={nightmailDark} width="32" height="32" alt="Nightmail" />
 			</span>
 		{:else}
 			<span class="mark" title="Resend">
@@ -71,6 +73,20 @@
 
 	.mark:last-child {
 		animation-delay: 120ms;
+	}
+
+	.nightmail-mark {
+		display: flex;
+		animation: mark-in 520ms cubic-bezier(0.22, 0.61, 0.36, 1) 120ms both;
+	}
+
+	.nightmail-dark,
+	:global(:root[data-theme='dark']) .nightmail-light {
+		display: none;
+	}
+
+	:global(:root[data-theme='dark']) .nightmail-dark {
+		display: block;
 	}
 
 	.bridge {
@@ -152,6 +168,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.mark,
+		.nightmail-mark,
 		.bridge,
 		.partner-caption,
 		.bridge-dot {
