@@ -157,6 +157,11 @@
 		},
 		"mxBadge": "MX 冲突",
 		"legacyRouting": "旧版路由",
+		"receivesMail": "接收邮件",
+		"receivesMailOn": "开启",
+		"sendOnly": "关闭（仅发送）",
+		"sendOnlyHint": "此域名仅用于发送。发往它的邮件会被拒收，且不会保存。请发布优先级为 0、邮件服务器为“.”的 MX 记录（空 MX），让发件方立即收到退信。",
+		"sendOnlyConfirm": "将 {domain} 设为仅发送？发往它的邮件将被拒收且不会保存。发送功能不受影响，之后也可以重新开启接收。",
 		"legacyUnpinned": "此域名仍使用兼容路由。请先检查当前服务商，再在 Quickinbox 中固定路由。",
 		"importSkipped": "这些域名在导入前发生变化，已跳过：{names}。请重新检查列表。"
 	},

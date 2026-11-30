@@ -5,7 +5,7 @@ import { applyApproval, DomainSetupError, previewApproval, setupActions, setupVi
 import { normalizeHostname } from '$lib/server/domain-hostname';
 import { importLegacyDomains, previewLegacyDomains } from '$lib/server/domain-import';
 import { activeApproval, recoverExpiredApprovals } from '$lib/server/domain-approval-leases';
-import { addManagedDomain, getDomain, getDomainByName, setCatchallUser } from '$lib/server/domains';
+import { addManagedDomain, getDomain, getDomainByName, setCatchallUser, setDomainReceivesMail } from '$lib/server/domains';
 import { providerKinds } from '$lib/server/email-provider';
 
 const provider = z.enum(providerKinds);
@@ -18,6 +18,7 @@ const input = z.discriminatedUnion('intent', [
 	z.object({ intent: z.literal('preview'), domainId, action: z.enum(setupActions), direction: z.enum(['inbound', 'outbound']).optional(), provider: provider.optional() }).strict(),
 	z.object({ intent: z.literal('approve'), domainId, approvalId: z.string().uuid() }).strict(),
 	z.object({ intent: z.literal('catchall'), domainId, userId: z.string().uuid().nullable() }).strict(),
+	z.object({ intent: z.literal('receiving'), domainId, receivesMail: z.boolean() }).strict(),
 	z.object({ intent: z.literal('preview-import') }).strict(),
 	z.object({ intent: z.literal('import'), preview: z.object({
 		rows: z.array(z.object({ id: domainId, name: domainId, revision: z.number().int(), inbound: provider, outbound: provider,
@@ -97,6 +98,10 @@ export const POST: RequestHandler = async ({ platform, locals, request, url }) =
 			case 'catchall':
 				if (domain.disconnected_at || data.userId && !await getUserById(db, data.userId)) return json({ error: 'invalidRequest' }, { status: 400 });
 				if (!await setCatchallUser(db, domain.id, data.userId)) return json({ error: 'planChanged' }, { status: 409 });
+				return json({ ok: true });
+			case 'receiving':
+				if (domain.disconnected_at) return json({ error: 'invalidRequest' }, { status: 400 });
+				if (!await setDomainReceivesMail(db, domain.id, data.receivesMail)) return json({ error: 'planChanged' }, { status: 409 });
 				return json({ ok: true });
 		}
 	} catch (error) {

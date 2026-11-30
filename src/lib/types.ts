@@ -66,6 +66,7 @@ export type Domain = {
 	inbound_provider?: EmailProviderKind | null;
 	outbound_provider?: EmailProviderKind | null;
 	disconnected_at?: string | null;
+	receives_mail?: boolean;
 };
 
 /** Which mail backend this deploy is configured to use. */

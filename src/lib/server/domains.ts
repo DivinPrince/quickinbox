@@ -23,6 +23,7 @@ type DomainRow = {
 	disconnected_at: string | null;
 	routing_revision: number;
 	outbound_active: number;
+	receives_mail: number;
 };
 
 export type ManagedDomain = Domain & { inbound_provider: EmailProviderKind | null; outbound_provider: EmailProviderKind | null } & Pick<DomainRow,
@@ -57,7 +58,8 @@ function mapDomain(row: DomainRow): ManagedDomain {
 		outbound_ref: row.outbound_ref ?? null,
 		disconnected_at: row.disconnected_at ?? null,
 		routing_revision: row.routing_revision ?? 0,
-		outbound_active: row.outbound_active ?? 0
+		outbound_active: row.outbound_active ?? 0,
+		receives_mail: row.receives_mail !== 0
 	};
 }
 
@@ -148,6 +150,21 @@ export async function setCatchallUser(
 		.prepare(`UPDATE domains SET catchall_user_id = ? WHERE id = ? AND disconnected_at IS NULL
 			AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 		.bind(userId, domainId)
+		.run();
+	return !!result.meta.changes;
+}
+
+export async function setDomainReceivesMail(
+	db: D1Database,
+	domainId: string,
+	receivesMail: boolean
+): Promise<boolean> {
+	await recoverExpiredApprovals(db, domainId);
+	const result = await db
+		.prepare(`UPDATE domains SET receives_mail = ?, routing_revision = routing_revision + 1
+			WHERE id = ? AND disconnected_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
+		.bind(receivesMail ? 1 : 0, domainId)
 		.run();
 	return !!result.meta.changes;
 }
@@ -334,6 +351,7 @@ export async function resolveInboundRecipients(db: D1Database, values: string[],
 	return addresses.map((address) => {
 		const domain = rows.get(domainOf(address) ?? '');
 		if (!domain) return { kind: 'unknown' } as const;
+		if (domain.receives_mail === 0) return { kind: 'send_only' } as const;
 		if (domain.disconnected_at || (domain.inbound_provider_kind
 			? domain.inbound_provider_kind !== provider
 			: provider === 'nightmail' || provider === 'cloudflare' && legacyOutboundProvider(configured, domain) !== 'cloudflare')) return { kind: 'wrong_provider' } as const;
