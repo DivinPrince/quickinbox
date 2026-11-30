@@ -253,10 +253,11 @@ async function composeFingerprint(from: MailAddress, input: ComposeInput): Promi
  * Whether the provider refused the message, so it certainly was not sent.
  * Lost responses, timeouts and server errors are ambiguous: it may be out.
  * Cloudflare binding errors that carry no code (`send_failed`) count as ambiguous.
+ * A failed Nightmail attachment upload happens before the send, so nothing went out.
  */
 export function providerRefused(error: unknown): boolean {
 	if (!(error instanceof ProviderError)) return false;
-	if (error.code === 'E_RATE_LIMIT_EXCEEDED') return true;
+	if (['E_RATE_LIMIT_EXCEEDED', 'attachment_upload_failed', 'nightmail_screen_unavailable'].includes(error.code)) return true;
 	return error.status >= 400 && error.status < 500 && error.code !== 'send_failed';
 }
 

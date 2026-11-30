@@ -6,8 +6,9 @@ import { normalizeHostname } from '$lib/server/domain-hostname';
 import { importLegacyDomains, previewLegacyDomains } from '$lib/server/domain-import';
 import { activeApproval, recoverExpiredApprovals } from '$lib/server/domain-approval-leases';
 import { addManagedDomain, getDomain, getDomainByName, setCatchallUser } from '$lib/server/domains';
+import { providerKinds } from '$lib/server/email-provider';
 
-const provider = z.enum(['cloudflare', 'resend']);
+const provider = z.enum(providerKinds);
 const change = z.object({ direction: z.enum(['inbound', 'outbound']), provider }).strict();
 const domainId = z.string().min(1).max(253);
 const input = z.discriminatedUnion('intent', [
@@ -70,8 +71,8 @@ export const POST: RequestHandler = async ({ platform, locals, request, url }) =
 					await recoverExpiredApprovals(db, domain.id);
 					const synced = await db.prepare(`UPDATE domains SET
 						receiving_enabled = MAX(receiving_enabled, ?), sending_enabled = MAX(sending_enabled, ?),
-						inbound_ref = CASE WHEN ? AND inbound_provider IS NOT NULL THEN ? ELSE inbound_ref END,
-						outbound_ref = CASE WHEN ? AND outbound_provider IS NOT NULL THEN ? ELSE outbound_ref END, synced_at = datetime('now')
+						inbound_ref = CASE WHEN ? AND inbound_provider_kind IS NOT NULL THEN ? ELSE inbound_ref END,
+						outbound_ref = CASE WHEN ? AND outbound_provider_kind IS NOT NULL THEN ? ELSE outbound_ref END, synced_at = datetime('now')
 						WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL AND inbound_ref IS ? AND outbound_ref IS ?
 						AND NOT EXISTS (SELECT 1 FROM domain_approvals WHERE domain_id = domains.id AND ${activeApproval})`)
 						.bind(Number(view.inbound.state === 'done'), Number(view.outbound.state === 'done'), Number(view.inbound.state === 'done'), view.inbound.reference,

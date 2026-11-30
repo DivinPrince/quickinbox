@@ -83,9 +83,10 @@ export async function insertAttachmentBytes(
 		bytes: Uint8Array;
 		disposition?: AttachmentDisposition | null;
 		contentId?: string | null;
-	}
+	},
+	attachmentId?: string
 ): Promise<void> {
-	const staged = await stageAttachmentBytes(db, bucket, emailId, input, false);
+	const staged = await stageAttachmentBytes(db, bucket, emailId, input, false, attachmentId);
 	try {
 		await staged.insert.run();
 	} catch (error) {
@@ -113,14 +114,15 @@ export async function stageAttachmentBytes(
 	bucket: R2Bucket,
 	emailId: string,
 	input: InboundFile,
-	onlyIfEmailInserted = true
+	onlyIfEmailInserted = true,
+	attachmentId?: string
 ) {
 	if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
 		const limitMb = MAX_ATTACHMENT_BYTES / (1024 * 1024);
 		throw new Error(`"${input.filename}" exceeds ${limitMb}MB limit`);
 	}
 
-	const id = crypto.randomUUID();
+	const id = attachmentId ?? crypto.randomUUID();
 	const storageKey = buildStorageKey(emailId, id, input.filename);
 
 	await bucket.put(storageKey, input.bytes, {
@@ -132,7 +134,7 @@ export async function stageAttachmentBytes(
 			`INSERT INTO email_attachments (
 				id, email_id, filename, content_type, size_bytes, content_base64, storage_key,
 				content_disposition, content_id
-				) ${onlyIfEmailInserted ? 'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM emails WHERE id = ?)' : 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'}`
+				) ${onlyIfEmailInserted ? 'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM emails WHERE id = ?)' : 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'}${attachmentId ? ' ON CONFLICT(id) DO NOTHING' : ''}`
 		)
 		.bind(
 			id,

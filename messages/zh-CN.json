@@ -39,6 +39,7 @@
 		"accountTarget": "账户标识",
 		"zone": "区域 ID",
 		"resource": "资源",
+		"receivingHost": "接收主机",
 		"capabilities": "功能",
 		"enabled": "启用",
 		"disabled": "停用",
@@ -79,6 +80,15 @@
 		"cfSendingDns": "请在 Cloudflare Email Sending 查看此域名生成的记录。确认 DNS 后重新检查；仅有 Worker 绑定不代表发信已验证。",
 		"cfBinding": "Cloudflare 发信记录已存在。启用发信前，请配置 EMAIL send_email 绑定。",
 		"cfReadyOut": "该域名已在 Cloudflare Email Sending 启用，且发信记录已存在。请单独测试邮件投递。",
+		"nightmailManualIn": "在 Nightmail 中添加此域名，选择域名本身作为接收主机，并启用接收，为每个新收件人创建地址。发布其显示的 MX 记录，然后单独设置入站 webhook。",
+		"nightmailManualOut": "在 Nightmail 中添加此域名，在 DNS 托管商处发布其显示的发送和 MAIL FROM 记录，然后验证域名。",
+		"nightmailDnsIn": "只在权威 DNS 托管商处添加已审核的接收 MX；Nightmail 看到该记录后即开始接收。如果已有邮件服务器在使用，请先单独规划切换。",
+		"nightmailDnsOut": "在 DNS 托管商处添加 Nightmail 的发送记录，在 Nightmail 中请求验证，DNS 生效后再重新检查。",
+		"nightmailWebhook": "在 Nightmail 中为本安装的 /api/webhooks/nightmail 端点创建入站 webhook，为所有地址订阅 message.received。使用其完整 URL 作为显示名称。在 Worker 上设置 NIGHTMAIL_WEBHOOK_SECRET 和 APP_URL，并将 NIGHTMAIL_API_KEY 设为可读取此域名的邮件、附件和收件箱的工作区密钥。",
+		"nightmailWebhookCheckFailed": "Quickinbox 无法列出 Nightmail 的入站 webhook。请检查配置密钥的权限；如果 Nightmail 暂时不可用，请重试。",
+		"nightmailReadyIn": "Nightmail 报告接收功能已启用，MX 已发布，且入站 webhook 的显示名称和 URL 后缀相符。请测试投递以确认完整 URL 和签名密钥。",
+		"nightmailReadyOut": "Nightmail 报告发送已验证，并已配置同一工作区的发送密钥。请另行测试投递。",
+		"nightmailSendKey": "Nightmail 报告发送已验证。启用发送前，请将 NIGHTMAIL_API_KEY 设为来自同一工作区且有权从此域名发送邮件的密钥。",
 		"workerFallback": "已部署的 Quickinbox Worker",
 		"delivery": "尚未测试投递。DNS 和服务商检查不能证明投递成功。",
 		"deliveryTest": "如何测试投递",
@@ -115,6 +125,9 @@
 			"resend-create": "查看创建 Resend 域名",
 			"resend-enable": "查看启用 Resend 功能",
 			"resend-verify": "查看请求 Resend 验证",
+			"nightmail-create": "审核将域名添加到 Nightmail",
+			"nightmail-verify": "审核请求 Nightmail 验证",
+			"nightmail-receive": "审核启用 Nightmail 接收",
 			"cf-enable": "查看启用 Cloudflare Routing 和 DNS",
 			"add-dns": "查看添加缺少的 DNS 记录",
 			"activate-outbound": "启用发信",
@@ -129,6 +142,9 @@
 			"resend-create": "仅使用所列功能创建域名。不会更改 DNS、路由或套餐。",
 			"resend-enable": "仅启用所列功能，不会停用任何功能，也不会更改 DNS 或计费。",
 			"resend-verify": "请求异步检查服务商记录。不会更改记录、路由或计费。",
+			"nightmail-create": "将此域名添加到 Nightmail 工作区。DNS、路由和计费保持不变；随后 Nightmail 会列出需要发布的记录。",
+			"nightmail-verify": "请 Nightmail 立即检查此域名的记录。记录、提供商路由和计费都不会改变。",
+			"nightmail-receive": "让 Nightmail 在显示的主机上接收邮件，并为每个新收件人创建地址。此处不会修改 MX 记录；只有发布 Nightmail 的 MX 后邮件才会转移。",
 			"cf-enable": "Cloudflare 将添加并锁定所列路由记录，并开始接收邮件。Catch-all 需另行设置。不会替换现有记录。",
 			"add-dns": "只添加所列缺少的记录，不会替换现有记录、网站、域名服务器或 SPF、DMARC 策略。",
 			"activate-outbound": "允许授权的 Quickinbox 邮箱通过已验证的服务商发信。不发送测试邮件。",
@@ -307,33 +323,41 @@
 	"provider": {
 		"resend": "Resend",
 		"cloudflare": "Cloudflare Email",
+		"nightmail": "Nightmail",
 		"missingTitle": {
 			"resend": "缺少 Resend API 密钥",
-			"cloudflare": "未配置 Cloudflare Email"
+			"cloudflare": "未配置 Cloudflare Email",
+			"nightmail": "缺少 Nightmail API 密钥"
 		},
 		"missingHint": {
 			"resend": "wrangler secret put RESEND_API_KEY",
-			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com"
+			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com",
+			"nightmail": "wrangler secret put NIGHTMAIL_API_KEY"
 		},
 		"noDomainsTitle": {
 			"resend": "此 Resend 账户中没有域名",
-			"cloudflare": "CLOUDFLARE_MAIL_DOMAINS 中没有域名"
+			"cloudflare": "CLOUDFLARE_MAIL_DOMAINS 中没有域名",
+			"nightmail": "此 Nightmail 工作区中没有域名"
 		},
 		"noDomainsBody": {
 			"resend": "请在 resend.com/domains 添加并验证域名，然后刷新此页面。",
-			"cloudflare": "在 Cloudflare Email Service 中接入域名，然后设置 CLOUDFLARE_MAIL_DOMAINS 并刷新。"
+			"cloudflare": "在 Cloudflare Email Service 中接入域名，然后设置 CLOUDFLARE_MAIL_DOMAINS 并刷新。",
+			"nightmail": "请先在 Nightmail 中添加并验证域名，然后重新加载此页面。"
 		},
 		"domainPickerSubtitle": {
 			"resend": "这些是你的 Resend 账户可以收发的域名。选择你要使用的那个 — 之后还可以再添加。",
-			"cloudflare": "这些是 CLOUDFLARE_MAIL_DOMAINS 中列出的域名。选择你要使用的那个 — 之后还可以再添加。"
+			"cloudflare": "这些是 CLOUDFLARE_MAIL_DOMAINS 中列出的域名。选择你要使用的那个 — 之后还可以再添加。",
+			"nightmail": "以下是你的 Nightmail 工作区可以收发邮件的域名。选择要使用的一个，之后还可以添加更多。"
 		},
 		"onboardingSubtitle": {
 			"resend": "从你的 Resend 账户中选择要加入此控制台的域名。",
-			"cloudflare": "从 CLOUDFLARE_MAIL_DOMAINS 中选择要加入此控制台的域名。"
+			"cloudflare": "从 CLOUDFLARE_MAIL_DOMAINS 中选择要加入此控制台的域名。",
+			"nightmail": "从你的 Nightmail 工作区中选择要在此面板中使用的域名。"
 		},
 		"receivingHint": {
 			"resend": "{domain} 尚未启用接收 — 你可以发信，但在 Resend 中添加 MX 记录之前收不到来信。",
-			"cloudflare": "{domain} 尚未启用接收 — 请将 Email Routing 的 catch-all 指向此 Worker。"
+			"cloudflare": "{domain} 尚未启用接收 — 请将 Email Routing 的 catch-all 指向此 Worker。",
+			"nightmail": "{domain} 尚未启用接收：你可以发送邮件，但在 Nightmail 开始接收该域名的邮件并且其 webhook 指向这里之前，收不到入站邮件。"
 		}
 	},
 	"mailbox": {

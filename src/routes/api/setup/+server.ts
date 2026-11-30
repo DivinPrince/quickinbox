@@ -29,7 +29,7 @@ const bootstrap = z.object({
 export const GET: RequestHandler = async ({ platform }) => {
 	const db = platform?.env.DB;
 	if (!db) {
-		return json({ ready: false, needsSetup: true, providerConfigured: false, providerKind: 'resend' });
+		return json({ ready: false, needsSetup: true, providerConfigured: false, providerKind: 'nightmail' });
 	}
 
 	const users = await countUsers(db);

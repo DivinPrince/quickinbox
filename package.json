@@ -20,13 +20,13 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:clean": "bun scripts/check-template-clean.mjs",
 		"check:migrations": "bun scripts/check-migrations.mjs",
-		"test:domains": "bun test src/lib/server/managed-domains.test.ts",
+		"test:domains": "bun test src/lib/server/managed-domains.test.ts src/lib/server/nightmail.test.ts",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"cf-typegen": "wrangler types",
 		"quickinbox": "bun cli/main.ts",
 		"quickmail": "bun cli/main.ts",
 		"translate": "gt translate",
-		"test": "bun test src/lib/email-signature.test.ts src/lib/mobile.test.ts src/lib/push-client.test.ts src/lib/utils/email-html.test.ts src/lib/utils/html.test.ts src/lib/utils/timestamp.test.ts src/lib/device-activity.test.ts src/lib/i18n/translate.test.ts src/lib/mail/sync.test.ts src/lib/mail/confirm.test.ts src/lib/mail/categories.test.ts src/lib/mail/classify-progress.test.ts src/lib/server/accounts.test.ts src/lib/server/api-access.test.ts src/lib/server/api-tokens.test.ts src/lib/server/attachments.test.ts src/lib/server/auth.test.ts src/lib/server/cloudflare-inbound.test.ts src/lib/server/inbound-attachments.test.ts src/lib/server/email-address.test.ts src/lib/server/email-provider.test.ts src/lib/server/forward.test.ts src/lib/server/mail-store.test.ts src/lib/server/classify-policy.test.ts src/lib/server/classify.test.ts src/lib/server/typesafe-classify.test.ts src/lib/server/labels.test.ts src/lib/server/oauth.test.ts src/lib/server/outbox.test.ts src/lib/server/send-attempts.test.ts src/lib/server/send-policy.test.ts src/lib/server/mcp.test.ts src/lib/server/secret-box.test.ts src/lib/server/ai-provider.test.ts src/lib/server/draft-reply.test.ts src/lib/server/push-notifications.test.ts src/lib/server/threads.test.ts cli/client.test.ts cli/config.test.ts src/lib/utils/inline-images.test.ts src/lib/server/telegram-notify.test.ts src/lib/server/d1-chunks.test.ts src/lib/server/inbound.test.ts scripts/check-migrations.test.mjs"
+		"test": "bun test src/lib/email-signature.test.ts src/lib/mobile.test.ts src/lib/push-client.test.ts src/lib/utils/email-html.test.ts src/lib/utils/html.test.ts src/lib/utils/timestamp.test.ts src/lib/device-activity.test.ts src/lib/i18n/translate.test.ts src/lib/mail/sync.test.ts src/lib/mail/confirm.test.ts src/lib/mail/categories.test.ts src/lib/mail/classify-progress.test.ts src/lib/server/accounts.test.ts src/lib/server/api-access.test.ts src/lib/server/api-tokens.test.ts src/lib/server/attachments.test.ts src/lib/server/auth.test.ts src/lib/server/cloudflare-inbound.test.ts src/lib/server/inbound-attachments.test.ts src/lib/server/email-address.test.ts src/lib/server/email-provider.test.ts src/lib/server/forward.test.ts src/lib/server/mail-store.test.ts src/lib/server/classify-policy.test.ts src/lib/server/classify.test.ts src/lib/server/typesafe-classify.test.ts src/lib/server/labels.test.ts src/lib/server/oauth.test.ts src/lib/server/outbox.test.ts src/lib/server/send-attempts.test.ts src/lib/server/send-policy.test.ts src/lib/server/mcp.test.ts src/lib/server/secret-box.test.ts src/lib/server/ai-provider.test.ts src/lib/server/draft-reply.test.ts src/lib/server/push-notifications.test.ts src/lib/server/threads.test.ts cli/client.test.ts cli/config.test.ts src/lib/utils/inline-images.test.ts src/lib/server/telegram-notify.test.ts src/lib/server/d1-chunks.test.ts src/lib/server/inbound.test.ts src/lib/server/nightmail.test.ts scripts/check-migrations.test.mjs"
 	},
 	"devDependencies": {
 		"@cloudflare/workers-types": "^4.20260601.1",
@@ -67,13 +67,19 @@
 				"description": "R2 bucket for inbound and outbound attachments."
 			},
 			"EMAIL_PROVIDER": {
-				"description": "Mail provider: `resend` (default, any DNS host) or `cloudflare` (requires Cloudflare DNS + Workers paid plan)."
+				"description": "Optional. The provider new domains start with: `nightmail` (default, any DNS host), `cloudflare` (requires Cloudflare DNS + Workers paid plan) or `resend`."
+			},
+			"NIGHTMAIL_API_KEY": {
+				"description": "Key from [Nightmail](https://nightmail.dev) → API keys with Send and Read on your domains. Keep the placeholder if you only use Resend or Cloudflare Email."
+			},
+			"NIGHTMAIL_WEBHOOK_SECRET": {
+				"description": "Shown once when you create the Nightmail inbound webhook for `/api/webhooks/nightmail`. Keep the placeholder until you set up receiving."
 			},
 			"RESEND_API_KEY": {
-				"description": "Only for `EMAIL_PROVIDER=resend`: full-access key from [Resend API keys](https://resend.com/api-keys). Keep the placeholder if using Cloudflare Email."
+				"description": "Only if you use Resend: full-access key from [Resend API keys](https://resend.com/api-keys). Keep the placeholder otherwise."
 			},
 			"RESEND_WEBHOOK_SECRET": {
-				"description": "Only for `EMAIL_PROVIDER=resend`: shown once when you create the webhook at [Resend webhooks](https://resend.com/webhooks). Keep the placeholder if using Cloudflare Email."
+				"description": "Only if you use Resend: shown once when you create the webhook at [Resend webhooks](https://resend.com/webhooks). Keep the placeholder otherwise."
 			},
 			"TYPESAFE_API_KEY": {
 				"description": "Optional. TypeSafe key for inbox tabs (Primary, Social, Promotions, Updates, Forums) and spam. Keep the placeholder to skip — mail stays in Primary."

@@ -143,7 +143,7 @@
 		</div>
 	{/if}
 
-	<DomainManagement domains={data.managedDomains} addresses={data.addresses} users={data.users} defaultProvider={data.providerKind} legacy={data.legacy} worker={data.worker} />
+	<DomainManagement domains={data.managedDomains} addresses={data.addresses} users={data.users} defaultProvider={data.providerKind} legacyOutbound={data.legacyOutbound} legacy={data.legacy} worker={data.worker} />
 
 	<div class="admin-grid">
 		<section class="surface-lg admin-card">

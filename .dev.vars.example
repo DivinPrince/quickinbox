@@ -3,8 +3,18 @@
 #
 # In production these live as Worker secrets / vars instead.
 
-# Default provider in setup and fallback for unimported legacy domains.
-# EMAIL_PROVIDER=resend
+# Optional. The provider new domains start with: nightmail (default), cloudflare
+# or resend. Installs from before per-domain routing: keep the value you had, so
+# unimported legacy domains stay on their provider.
+# EMAIL_PROVIDER=nightmail
+
+# --- Nightmail (default) ---
+# API key from Nightmail → API keys with Send and Read on your domains. It sends,
+# reads received mail for the webhook, and lets Admin check domain status.
+NIGHTMAIL_API_KEY=REPLACE_WITH_YOUR_NIGHTMAIL_API_KEY
+# Shown once when you create the inbound webhook for /api/webhooks/nightmail
+# (see the README). Starts with whsec_.
+NIGHTMAIL_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # --- Resend (if used) ---
 # Runtime sending key. A sending-only key is enough if not also used for receiving.
@@ -19,6 +29,7 @@ RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 RESEND_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # --- Optional Admin setup grants; keep secrets off the client ---
+# NIGHTMAIL_SETUP_API_KEY=
 # RESEND_SETUP_API_KEY=
 # RESEND_SETUP_ACCOUNT_KEY_ID=
 # CLOUDFLARE_SETUP_API_TOKEN=
@@ -28,7 +39,7 @@ RESEND_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 # --- Telegram notifications (optional) ---
 # Ping a Telegram chat on every inbound message. Both values are required —
-# leave either blank and notifications stay off. Works with both providers.
+# leave either blank and notifications stay off. Works with every provider.
 # Token from @BotFather; chat id from @userinfobot (negative for groups).
 # Production values should be added with `wrangler secret put`, not committed.
 # TELEGRAM_BOT_TOKEN=123456789:AA...

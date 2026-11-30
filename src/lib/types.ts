@@ -69,7 +69,7 @@ export type Domain = {
 };
 
 /** Which mail backend this deploy is configured to use. */
-export type EmailProviderKind = 'resend' | 'cloudflare';
+export type EmailProviderKind = 'nightmail' | 'cloudflare' | 'resend';
 
 /** A domain as reported by the active provider, flagged with local connection state. */
 export type AvailableDomain = {

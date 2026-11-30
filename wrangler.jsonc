@@ -27,7 +27,10 @@
 	},
 
 	// Prefer `bun run setup` (or `bash scripts/setup.sh`) over editing this by hand.
-	// Mail routes are configured per domain in Admin. EMAIL_PROVIDER is a legacy/default preference.
+	// Mail routes are configured per domain in Admin → Domains. Nightmail is the
+	// default provider for new domains. Nightmail runtime secrets:
+	//   wrangler secret put NIGHTMAIL_API_KEY
+	//   wrangler secret put NIGHTMAIL_WEBHOOK_SECRET
 	// Resend runtime secrets (only if you use Resend):
 	//   wrangler secret put RESEND_API_KEY
 	//   wrangler secret put RESEND_WEBHOOK_SECRET
@@ -35,10 +38,13 @@
 	//   wrangler secret put TYPESAFE_API_KEY
 	// Cloudflare Sending uses the send_email binding below.
 	// Locally, put values in .dev.vars (copy .dev.vars.example).
+	//
+	// The optional EMAIL_PROVIDER var picks the provider new domains start with
+	// (nightmail when unset) and, for installs from before per-domain routing,
+	// the provider unpinned legacy domains keep. Upgrading an install that set it
+	// to cloudflare here? Keep that vars block. See "Updating an existing
+	// installation" in the README.
 
-	"vars": {
-		"EMAIL_PROVIDER": "resend"
-	},
 	"version_metadata": { "binding": "CF_VERSION_METADATA" },
 
 	"send_email": [
