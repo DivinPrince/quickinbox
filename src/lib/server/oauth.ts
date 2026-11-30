@@ -556,26 +556,26 @@ type CodeRow = {
 	expires_at: string;
 };
 
-/**
- * Delete-and-return makes the code single-use even under concurrent exchange:
- * only the request whose DELETE removed the row gets it back.
- */
-export async function consumeAuthorizationCode(
+export async function readAuthorizationCode(
 	db: D1Database,
 	code: string
-): Promise<AuthorizationCode | null> {
+): Promise<(AuthorizationCode & { code_hash: string }) | null> {
 	if (!code || code.length > MAX_TOKEN_LENGTH) return null;
 	const hash = await hashToken(code);
 	const row = await db
 		.prepare(
-			`DELETE FROM oauth_codes WHERE code_hash = ?
-			 RETURNING code_hash, client_id, user_id, redirect_uri, code_challenge, scope, resource, expires_at`
+			`SELECT code_hash, client_id, user_id, redirect_uri, code_challenge, scope, resource, expires_at
+			 FROM oauth_codes WHERE code_hash = ?`
 		)
 		.bind(hash)
 		.first<CodeRow>();
 	if (!row) return null;
-	if (Date.parse(row.expires_at) <= Date.now()) return null;
+	if (Date.parse(row.expires_at) <= Date.now()) {
+		await discardAuthorizationCode(db, row.code_hash);
+		return null;
+	}
 	return {
+		code_hash: row.code_hash,
 		client_id: row.client_id,
 		user_id: row.user_id,
 		redirect_uri: row.redirect_uri,
@@ -602,16 +602,27 @@ export type TokenResponse = {
 
 async function insertGrant(
 	db: D1Database,
-	input: { clientId: string; userId: string; scope: OAuthScope[]; resource: string; familyId: string }
+	input: {
+		clientId: string;
+		userId: string;
+		scope: OAuthScope[];
+		resource: string;
+		familyId: string;
+		rotatedFromId?: string;
+		consumedCodeHash?: string;
+	}
 ): Promise<TokenResponse> {
 	const accessToken = randomToken(ACCESS_TOKEN_PREFIX);
 	const refreshToken = randomToken(REFRESH_TOKEN_PREFIX);
 	const now = Date.now();
-	await db
+	const insert = db
 		.prepare(
 			`INSERT INTO oauth_grants
 			 (id, family_id, client_id, user_id, scope, resource, access_hash, refresh_hash, access_expires_at, refresh_expires_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+			 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+			 WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND must_change_password = 0)
+			 ${input.rotatedFromId ? 'AND EXISTS (SELECT 1 FROM oauth_grants WHERE id = ?)' : ''}
+			 ${input.consumedCodeHash ? 'AND EXISTS (SELECT 1 FROM oauth_codes WHERE code_hash = ?)' : ''}`
 		)
 		.bind(
 			crypto.randomUUID(),
@@ -624,9 +635,20 @@ async function insertGrant(
 			await hashToken(refreshToken),
 			new Date(now + ACCESS_TOKEN_TTL_MS).toISOString(),
 			new Date(now + REFRESH_TOKEN_TTL_MS).toISOString(),
-			new Date(now).toISOString()
-		)
-		.run();
+			new Date(now).toISOString(),
+			input.userId,
+			...(input.rotatedFromId ? [input.rotatedFromId] : []),
+			...(input.consumedCodeHash ? [input.consumedCodeHash] : [])
+		);
+	const [inserted] = input.consumedCodeHash
+		? await db.batch([
+				insert,
+				db.prepare('DELETE FROM oauth_codes WHERE code_hash = ?').bind(input.consumedCodeHash)
+			])
+		: [await insert.run()];
+	if ((inserted.meta.changes ?? 0) === 0) {
+		throw new OAuthError('invalid_grant', 'This login is no longer valid; sign in again');
+	}
 	return {
 		access_token: accessToken,
 		token_type: 'Bearer',
@@ -636,12 +658,17 @@ async function insertGrant(
 	};
 }
 
+export async function discardAuthorizationCode(db: D1Database, codeHash: string): Promise<void> {
+	await db.prepare('DELETE FROM oauth_codes WHERE code_hash = ?').bind(codeHash).run();
+}
+
 /** First tokens for an approved authorization code. */
 export async function issueGrant(
 	db: D1Database,
-	input: { clientId: string; userId: string; scope: OAuthScope[]; resource: string }
+	input: { clientId: string; userId: string; scope: OAuthScope[]; resource: string; codeHash: string }
 ): Promise<TokenResponse> {
-	return insertGrant(db, { ...input, familyId: crypto.randomUUID() });
+	const { codeHash, ...grant } = input;
+	return insertGrant(db, { ...grant, familyId: crypto.randomUUID(), consumedCodeHash: codeHash });
 }
 
 type GrantRow = {
@@ -712,7 +739,8 @@ export async function refreshGrant(
 		userId: row.user_id,
 		scope,
 		resource: row.resource,
-		familyId: row.family_id
+		familyId: row.family_id,
+		rotatedFromId: row.id
 	});
 }
 

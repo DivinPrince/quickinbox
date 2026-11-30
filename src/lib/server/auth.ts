@@ -275,8 +275,9 @@ export async function revokeSession(db: D1Database, userId: string, sessionId: s
 
 export async function createPairingCode(
 	db: D1Database,
-	userId: string
-): Promise<{ code: string; expiresAt: string }> {
+	userId: string,
+	sessionId: string
+): Promise<{ code: string; expiresAt: string } | null> {
 	// 128 bits of entropy, shown as a compact base64url string inside the QR.
 	const bytes = crypto.getRandomValues(new Uint8Array(16));
 	const code = toBase64Url(bytes);
@@ -288,10 +289,15 @@ export async function createPairingCode(
 	// grow the table indefinitely. Separate tabs may each keep their own valid
 	// code; opening one tab must not silently invalidate the QR shown in another.
 	await deleteExpiredPairingCodes(db);
-	await db
-		.prepare('INSERT INTO pairing_codes (id, user_id, code_hash, expires_at) VALUES (?, ?, ?, ?)')
-		.bind(id, userId, code_hash, expiresAt)
+	const inserted = await db
+		.prepare(
+			`INSERT INTO pairing_codes (id, user_id, code_hash, expires_at)
+			 SELECT ?, ?, ?, ?
+			 WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND user_id = ?)`
+		)
+		.bind(id, userId, code_hash, expiresAt, sessionId, userId)
 		.run();
+	if ((inserted.meta.changes ?? 0) === 0) return null;
 
 	return { code, expiresAt };
 }
@@ -475,36 +481,18 @@ export async function completeFirstLogin(
 				 WHERE id = ? AND must_change_password = 1`
 			)
 			.bind(name, password_hash, userId),
-		db
-			.prepare(
-				`DELETE FROM sessions
-				 WHERE user_id = ?
-				   AND EXISTS (
-					SELECT 1 FROM users
-					WHERE id = ? AND password_hash = ? AND must_change_password = 0
-				   )`
-			)
-			.bind(userId, userId, password_hash),
-		db
-			.prepare(
-				`DELETE FROM api_tokens
-				 WHERE user_id = ?
-				   AND EXISTS (
-					SELECT 1 FROM users
-					WHERE id = ? AND password_hash = ? AND must_change_password = 0
-				   )`
-			)
-			.bind(userId, userId, password_hash),
-		db
-			.prepare(
-				`DELETE FROM push_subscriptions
-				 WHERE user_id = ?
-				   AND EXISTS (
-					SELECT 1 FROM users
-					WHERE id = ? AND password_hash = ? AND must_change_password = 0
-				   )`
-			)
-			.bind(userId, userId, password_hash)
+		...['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes', 'push_subscriptions'].map((table) =>
+			db
+				.prepare(
+					`DELETE FROM ${table}
+					 WHERE user_id = ?
+					   AND EXISTS (
+						SELECT 1 FROM users
+						WHERE id = ? AND password_hash = ? AND must_change_password = 0
+					   )`
+				)
+				.bind(userId, userId, password_hash)
+		)
 	]);
 
 	if ((result.meta.changes ?? 0) === 0) {

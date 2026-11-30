@@ -5,10 +5,11 @@ import { createPairingCode } from '$lib/server/auth';
 export const POST: RequestHandler = async ({ locals, platform }) => {
 	const db = platform?.env.DB;
 	if (!db) return json({ error: 'Database unavailable' }, { status: 503 });
-	if (!locals.user || locals.authMethod !== 'session') {
+	if (!locals.user || locals.authMethod !== 'session' || !locals.currentSessionId) {
 		return json({ error: 'Unauthorized' }, { status: 401 });
 	}
 
-	const pairing = await createPairingCode(db, locals.user.id);
+	const pairing = await createPairingCode(db, locals.user.id, locals.currentSessionId);
+	if (!pairing) return json({ error: 'Unauthorized' }, { status: 401 });
 	return json(pairing, { headers: { 'Cache-Control': 'no-store' } });
 };
