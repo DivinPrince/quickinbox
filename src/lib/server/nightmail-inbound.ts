@@ -7,7 +7,7 @@ import { parseEmailAddress } from './email-address';
 import { stripHtml } from './html';
 import { inboundAttachmentMetadata, type WebhookOutcome } from './inbound';
 import { insertEmail } from './mail-store';
-import type { NightmailClient, NightmailInboundMessage } from './nightmail';
+import { NightmailError, type NightmailClient, type NightmailInboundMessage } from './nightmail';
 import type { PushNotificationEnv } from './push-notifications';
 import { sha256Hex } from './send-attempts';
 import { formatReferences, normalizeMessageId } from './send-mail';
@@ -69,6 +69,7 @@ export async function handleNightmailInbound(
 	}
 
 	const downloads = new Map<string, Promise<InboundFile | null>>();
+	let retryAttachments = false;
 	for (const { route, address, domainId, revision } of owned) {
 		const key = JSON.stringify(['nightmail', delivery.id, address]);
 		const storedDelivery = () => env.DB.prepare('SELECT id, user_id, inbound_completed_at FROM emails WHERE inbound_delivery_key = ?')
@@ -106,6 +107,7 @@ export async function handleNightmailInbound(
 		if (!saved || saved.inbound_completed_at) continue;
 
 		const stored: StoredAttachment[] = [];
+		let retryRecipient = false;
 		for (const part of (message.attachments ?? []).slice(0, MAX_ATTACHMENTS_PER_EMAIL)) {
 			if (part.size > MAX_ATTACHMENT_BYTES) continue;
 			const id = await sha256Hex(JSON.stringify([saved.id, part.id]));
@@ -122,7 +124,12 @@ export async function handleNightmailInbound(
 				stored.push({ filename: file.filename, sizeBytes: file.bytes.byteLength, contentType: file.type, bytes: file.bytes });
 			} catch (error) {
 				console.error('Failed to process inbound Nightmail attachment', delivery.id, part.id, error);
+				if (!(error instanceof NightmailError && [400, 404, 410, 413, 422].includes(error.status))) retryRecipient = true;
 			}
+		}
+		if (retryRecipient) {
+			retryAttachments = true;
+			continue;
 		}
 		const attachmentNames = (await listAttachments(env.DB, saved.id)).map((part) => part.filename);
 		const completed = await env.DB.prepare("UPDATE emails SET inbound_completed_at = datetime('now') WHERE id = ? AND inbound_completed_at IS NULL").bind(saved.id).run();
@@ -139,6 +146,7 @@ export async function handleNightmailInbound(
 			telegram: { from: sender.name ? `${sender.name} <${from}>` : from, to: route.address, subject, body, attachments: stored }
 		});
 	}
+	if (retryAttachments) throw new Error('Nightmail attachment processing needs a retry');
 	return { handled: true, note: `Processed ${delivery.id} for ${owned.length} owned recipient(s)` };
 }
 

@@ -254,7 +254,7 @@ test('inbound stores the body first and keeps the attachments that do arrive', a
 	const attachment = (id: string, size = 10) => ({ id, filename: `${id}.txt`, contentType: 'text/plain', size, disposition: 'attachment', contentId: null });
 	const upstream = mockNightmail({
 		message: inboundMessage({ attachments: [attachment('att_fails'), attachment('att_huge', 50 * 1024 * 1024), attachment('att_ok')] }),
-		downloads: { att_fails: 500 }
+		downloads: { att_fails: 404 }
 	});
 	try {
 		const response = await deliver(env, await signedRequest(JSON.stringify({ type: 'message.received', messageId: 'msg_in_1', addressId: 'mbx_ada' })));
@@ -285,6 +285,28 @@ test('a webhook retry resumes a stored body without downloading an already-store
 		assert.deepEqual(sqlite.query('SELECT body_text, inbound_completed_at IS NOT NULL AS completed FROM emails').all(), [{ body_text: 'Thursday?', completed: 1 }]);
 		assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments ORDER BY filename').all(), [{ filename: 'att_first.txt' }, { filename: 'att_second.txt' }]);
 		assert.equal(retry.calls.some((c) => c.path.endsWith('/att_first')), false);
+		assert.equal(stored.length, 2);
+	} finally { retry.restore(); }
+});
+
+test('a transient attachment failure retries without losing the body or other attachments', async () => {
+	const { db, env, sqlite, stored } = fixture();
+	env.NIGHTMAIL_WEBHOOK_SECRET = webhookSecret;
+	await sender(db, 'night.invalid', 'nightmail', 'nightmail');
+	const attachment = (id: string) => ({ id, filename: `${id}.txt`, contentType: 'text/plain', size: 10, disposition: 'attachment', contentId: null });
+	const message = inboundMessage({ attachments: [attachment('att_fails'), attachment('att_ok')] });
+	const event = JSON.stringify({ type: 'message.received', messageId: message.id, addressId: 'mbx_ada' });
+	const first = mockNightmail({ message, downloads: { att_fails: 503 } });
+	try {
+		assert.equal((await deliver(env, await signedRequest(event))).status, 500);
+		assert.deepEqual(sqlite.query('SELECT body_text, inbound_completed_at FROM emails').all(), [{ body_text: 'Thursday?', inbound_completed_at: null }]);
+		assert.equal(stored.length, 1);
+	} finally { first.restore(); }
+	const retry = mockNightmail({ message });
+	try {
+		assert.equal((await deliver(env, await signedRequest(event))).status, 200);
+		assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments ORDER BY filename').all(), [{ filename: 'att_fails.txt' }, { filename: 'att_ok.txt' }]);
+		assert.equal(retry.calls.some((c) => c.path.endsWith('/att_ok')), false);
 		assert.equal(stored.length, 2);
 	} finally { retry.restore(); }
 });
