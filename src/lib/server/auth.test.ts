@@ -404,7 +404,6 @@ describe('completeFirstLogin', () => {
 
 const LOGIN_PATH_TABLES = ['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes'];
 
-/** Records every statement with its bound values; `updateChanges` is what the UPDATE reports. */
 function mockPasswordDb(options: { updateChanges: number }) {
 	const batches: { sql: string; args: unknown[] }[][] = [];
 	const runs: { sql: string; args: unknown[] }[] = [];

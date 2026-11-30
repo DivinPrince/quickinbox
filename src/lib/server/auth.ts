@@ -428,13 +428,6 @@ export async function setUserPassword(
 	await db.batch(revokeLoginPaths(db, userId));
 }
 
-/**
- * Every way a user can be signed in without typing their password: web and
- * mobile sessions, API keys, MCP grants and authorization codes, and mobile
- * pairing codes not yet redeemed (redeeming one mints a session). Anything
- * that changes a password runs all of these, so a new kind of credential is
- * added here rather than at each caller.
- */
 function revokeLoginPaths(db: D1Database, userId: string) {
 	return [
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
@@ -445,15 +438,6 @@ function revokeLoginPaths(db: D1Database, userId: string) {
 	];
 }
 
-/**
- * An admin gives another user a temporary password they must replace at their
- * next sign-in, through the same first-login setup a new account goes through.
- *
- * One batch: the new hash, the setup requirement and the sign-out of every
- * login path commit together or not at all, so nothing signed in before the
- * reset survives it. Admins reset their own password elsewhere; doing it here
- * would lock them into setup.
- */
 export async function resetUserPassword(
 	db: D1Database,
 	actor: User,
@@ -524,9 +508,9 @@ export async function completeFirstLogin(
 			.prepare(
 				`UPDATE users
 				 SET name = ?, password_hash = ?, must_change_password = 0
-				 WHERE id = ? AND must_change_password = 1`
+				 WHERE id = ? AND must_change_password = 1 AND password_hash = ?`
 			)
-			.bind(name, password_hash, userId),
+			.bind(name, password_hash, userId, current.password_hash),
 		db
 			.prepare(
 				`DELETE FROM sessions

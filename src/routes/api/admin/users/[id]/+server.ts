@@ -9,9 +9,6 @@ export const PATCH: RequestHandler = async ({ params, request, locals, platform 
 	const db = platform?.env.DB;
 	if (!db) return json({ error: 'Database unavailable' }, { status: 503 });
 
-	// `password` sets a permanent password (the CLI's `users passwd`);
-	// `temporaryPassword` is the Admin reset, which the user must replace at
-	// their next sign-in.
 	const body = (await request.json()) as {
 		password?: unknown;
 		temporaryPassword?: unknown;
@@ -27,6 +24,10 @@ export const PATCH: RequestHandler = async ({ params, request, locals, platform 
 
 	if (hasPassword && hasTemporaryPassword) {
 		return json({ error: 'Send either password or temporaryPassword, not both' }, { status: 400 });
+	}
+
+	if (hasTemporaryPassword && hasRole) {
+		return json({ error: 'Reset a password and change a role in separate requests' }, { status: 400 });
 	}
 
 	if (

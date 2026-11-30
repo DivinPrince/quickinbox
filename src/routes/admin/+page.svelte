@@ -50,10 +50,6 @@
 		resetError = '';
 	}
 
-	/**
-	 * The server signs the user out everywhere and sends them through
-	 * first-login setup, so the reload shows them as waiting for setup.
-	 */
 	async function resetPassword(event: SubmitEvent) {
 		event.preventDefault();
 		if (!resetTarget) return;
@@ -270,7 +266,7 @@
 								class="user-icon-button"
 								title={t('admin.resetPasswordNamed', { name: user.name })}
 								aria-label={t('admin.resetPasswordNamed', { name: user.name })}
-								disabled={resettingPassword && resetTarget?.id === user.id}
+								disabled={resettingPassword}
 								onclick={() => startPasswordReset(user.id, user.name)}
 							>
 								<Icon name="lock-password-line" size={16} />
@@ -309,7 +305,7 @@
 						<button type="submit" disabled={resettingPassword} class="btn-primary">
 							{resettingPassword ? t('common.saving') : t('admin.resetPassword')}
 						</button>
-						<button type="button" class="btn-ghost" onclick={cancelPasswordReset}>
+						<button type="button" class="btn-ghost" disabled={resettingPassword} onclick={cancelPasswordReset}>
 							{t('common.cancel')}
 						</button>
 					</div>
