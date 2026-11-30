@@ -48,6 +48,7 @@ export type ComposeInput = {
 	inReplyTo?: string | null;
 	references?: string | null;
 	replyToEmailId?: string | null;
+	replyToAddress?: string | null;
 	attachments?: OutboundAttachmentInput[];
 	/** Forward-all can legitimately combine the per-message attachment sets. */
 	allowCombinedAttachments?: boolean;
@@ -244,6 +245,7 @@ async function composeFingerprint(from: MailAddress, input: ComposeInput): Promi
 			text: input.text?.trim() ?? '',
 			html: input.html?.trim() ?? '',
 			inReplyTo: input.inReplyTo ?? null,
+			...(input.replyToAddress ? { replyTo: input.replyToAddress } : {}),
 			attachments
 		})
 	);
@@ -346,6 +348,7 @@ export async function sendAndStore(
 			html: html ?? undefined,
 			inReplyTo: input.inReplyTo,
 			references: input.references,
+			...(input.replyToAddress ? { replyToAddress: input.replyToAddress } : {}),
 			attachments,
 			// Resend dedupes on this too, which covers a timeout that hid a send. The
 			// content is part of it: a failed send retried after an edit is new mail.

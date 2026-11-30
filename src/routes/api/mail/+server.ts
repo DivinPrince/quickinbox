@@ -4,6 +4,7 @@ import {
 	outboundProviderFor,
 	statusForProviderError
 } from '$lib/server/context';
+import { isSingleEmailAddress } from '$lib/server/email-address';
 import { deleteDraft, listMailbox } from '$lib/server/mail-store';
 import { sendAndStore } from '$lib/server/outbox';
 import { readIdempotencyKey } from '$lib/server/send-attempts';
@@ -21,6 +22,7 @@ type SendMailBody = {
 	subject?: string;
 	text?: string;
 	html?: string;
+	replyTo?: string;
 	attachments?: OutboundAttachmentInput[];
 };
 
@@ -99,6 +101,14 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 		return json({ error: 'To, subject, and message are required' }, { status: 400 });
 	}
 
+	const replyToAddress = typeof body.replyTo === 'string' ? body.replyTo.trim() : body.replyTo;
+	if (
+		replyToAddress !== undefined &&
+		(typeof replyToAddress !== 'string' || !isSingleEmailAddress(replyToAddress))
+	) {
+		return json({ error: 'replyTo must be a single email address' }, { status: 400 });
+	}
+
 	try {
 		const provider = outboundProviderFor(platform);
 		const { emailId } = await sendAndStore(
@@ -113,6 +123,7 @@ export const POST: RequestHandler = async ({ request, locals, platform }) => {
 				subject: body.subject,
 				text: body.text,
 				html: body.html,
+				replyToAddress,
 				attachments: body.attachments,
 				idempotencyKey,
 				apiPolicy: apiSendPolicyFor(locals.authMethod, platform?.env)

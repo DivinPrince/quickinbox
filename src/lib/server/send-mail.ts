@@ -12,6 +12,7 @@ export type OutboundMailInput = {
 	html?: string;
 	inReplyTo?: string | null;
 	references?: string | null;
+	replyToAddress?: string;
 	headers?: Record<string, string>;
 	attachments?: OutboundAttachmentInput[];
 	idempotencyKey?: string;

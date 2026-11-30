@@ -21,6 +21,10 @@ export function parseEmailIdentity(value: string): EmailIdentity {
 	};
 }
 
+export function isSingleEmailAddress(value: string): boolean {
+	return value.length <= 254 && /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(value);
+}
+
 export function parseEmailAddress(value: string): string {
 	const trimmed = value.trim();
 	const bracketMatch = trimmed.match(/<([^>]+)>/);

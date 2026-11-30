@@ -486,6 +486,10 @@ curl https://your-worker/api/mail \
   -d '{"to": "you@example.com", "subject": "hello", "text": "hi"}'
 ```
 
+Add `"replyTo": "support@example.com"` to send replies to another address
+than the sender, e.g. from a `no-reply@` sender. Without it, replies go to the
+sender.
+
 `GET /api/mail?view=inbox` lists conversations. Keys are scoped (`mail:read`,
 `mail:send`, admin) and only the SHA-256 hash is stored — the raw value is
 shown once. Revoking a key takes effect immediately. New keys start with
