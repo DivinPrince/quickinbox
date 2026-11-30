@@ -1,5 +1,5 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
-import { insertAttachmentBytes, listAttachments, type InboundFile } from './attachments';
+import { getAttachmentForUser, insertAttachmentBytes, listAttachments, readAttachmentBytes, type InboundFile } from './attachments';
 import { scheduleInboundClassification } from './classify';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_EMAIL } from './constants';
 import { recordUnroutedEmail, resolveInboundRecipients } from './domains';
@@ -29,6 +29,7 @@ export type NightmailDelivery = { id: string; addressId: string | null; recipien
 type NightmailInboundEnv = PushNotificationEnv & TelegramNotificationEnv & { ATTACHMENTS: R2Bucket; TYPESAFE_API_KEY?: string };
 
 const nightmailId = (value: unknown) => typeof value === 'string' && /^[\w-]{1,120}$/.test(value) ? value : null;
+const maxAttachmentAttempts = 3;
 
 export const receivedEvents = ['message.received', 'email.received'];
 
@@ -106,12 +107,24 @@ export async function handleNightmailInbound(
 		const saved = emailId ? existing ?? { id: emailId, user_id: route.userId, inbound_completed_at: null } : await storedDelivery();
 		if (!saved || saved.inbound_completed_at) continue;
 
+		const telegramEnabled = Boolean(env.TELEGRAM_BOT_TOKEN?.trim() && env.TELEGRAM_CHAT_ID?.trim());
 		const stored: StoredAttachment[] = [];
 		let retryRecipient = false;
 		for (const part of (message.attachments ?? []).slice(0, MAX_ATTACHMENTS_PER_EMAIL)) {
 			if (part.size > MAX_ATTACHMENT_BYTES) continue;
 			const id = await sha256Hex(JSON.stringify([saved.id, part.id]));
-			if (await env.DB.prepare('SELECT 1 FROM email_attachments WHERE id = ?').bind(id).first()) continue;
+			if (await env.DB.prepare('SELECT 1 FROM email_attachments WHERE id = ?').bind(id).first()) {
+				if (telegramEnabled) {
+					try {
+						const attachment = await getAttachmentForUser(env.DB, saved.user_id, saved.id, id);
+						if (attachment) stored.push({ filename: attachment.filename, sizeBytes: attachment.size_bytes,
+							contentType: attachment.content_type, bytes: await readAttachmentBytes(env.ATTACHMENTS, attachment) ?? undefined });
+					} catch (error) {
+						console.error('Failed to reload stored Nightmail attachment for Telegram', saved.id, error);
+					}
+				}
+				continue;
+			}
 			try {
 				let download = downloads.get(part.id);
 				if (!download) {
@@ -124,12 +137,17 @@ export async function handleNightmailInbound(
 				stored.push({ filename: file.filename, sizeBytes: file.bytes.byteLength, contentType: file.type, bytes: file.bytes });
 			} catch (error) {
 				console.error('Failed to process inbound Nightmail attachment', delivery.id, part.id, error);
-				if (!(error instanceof NightmailError && [400, 404, 410, 413, 422].includes(error.status))) retryRecipient = true;
+				if (!(error instanceof NightmailError) || error.status >= 500 || [408, 429].includes(error.status)) retryRecipient = true;
 			}
 		}
 		if (retryRecipient) {
-			retryAttachments = true;
-			continue;
+			const attempt = await env.DB.prepare(`UPDATE emails SET inbound_attachment_attempts = inbound_attachment_attempts + 1
+				WHERE id = ? AND inbound_completed_at IS NULL RETURNING inbound_attachment_attempts`).bind(saved.id).first<number>('inbound_attachment_attempts');
+			if (attempt == null) continue;
+			if (attempt < maxAttachmentAttempts) {
+				retryAttachments = true;
+				continue;
+			}
 		}
 		const attachmentNames = (await listAttachments(env.DB, saved.id)).map((part) => part.filename);
 		const completed = await env.DB.prepare("UPDATE emails SET inbound_completed_at = datetime('now') WHERE id = ? AND inbound_completed_at IS NULL").bind(saved.id).run();

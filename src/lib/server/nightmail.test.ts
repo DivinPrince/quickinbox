@@ -311,6 +311,24 @@ test('a transient attachment failure retries without losing the body or other at
 	} finally { retry.restore(); }
 });
 
+test('persistent download failures complete after three tries with the reachable files', async () => {
+	const { db, env, sqlite, stored } = fixture();
+	env.NIGHTMAIL_WEBHOOK_SECRET = webhookSecret;
+	await sender(db, 'night.invalid', 'nightmail', 'nightmail');
+	const attachment = (id: string) => ({ id, filename: `${id}.txt`, contentType: 'text/plain', size: 10, disposition: 'attachment', contentId: null });
+	const message = inboundMessage({ attachments: [attachment('att_fails'), attachment('att_ok')] });
+	const event = JSON.stringify({ type: 'message.received', messageId: message.id, addressId: 'mbx_ada' });
+	const upstream = mockNightmail({ message, downloads: { att_fails: 503 } });
+	try {
+		for (const expected of [500, 500, 200]) assert.equal((await deliver(env, await signedRequest(event))).status, expected);
+		assert.equal(await (await deliver(env, await signedRequest(event))).text(), 'Duplicate event ignored');
+		assert.deepEqual(sqlite.query('SELECT body_text, inbound_attachment_attempts, inbound_completed_at IS NOT NULL AS completed FROM emails').all(),
+			[{ body_text: 'Thursday?', inbound_attachment_attempts: 3, completed: 1 }]);
+		assert.deepEqual(sqlite.query('SELECT filename FROM email_attachments').all(), [{ filename: 'att_ok.txt' }]);
+		assert.equal(stored.length, 1);
+	} finally { upstream.restore(); }
+});
+
 test('setup discovers, creates and enables Nightmail without touching existing MX', async () => {
 	const { db, env } = fixture();
 	env.NIGHTMAIL_SETUP_API_KEY = 'fake-setup';

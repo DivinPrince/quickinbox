@@ -3,6 +3,7 @@ ALTER TABLE domains ADD COLUMN outbound_provider_kind TEXT CHECK (outbound_provi
 UPDATE domains SET inbound_provider_kind = inbound_provider, outbound_provider_kind = outbound_provider;
 ALTER TABLE emails ADD COLUMN transport_kind TEXT CHECK (transport_kind IN ('resend', 'cloudflare', 'nightmail'));
 ALTER TABLE emails ADD COLUMN inbound_completed_at TEXT;
+ALTER TABLE emails ADD COLUMN inbound_attachment_attempts INTEGER NOT NULL DEFAULT 0;
 
 CREATE TRIGGER domains_legacy_provider_insert AFTER INSERT ON domains
 WHEN NEW.inbound_provider IS NOT NULL OR NEW.outbound_provider IS NOT NULL

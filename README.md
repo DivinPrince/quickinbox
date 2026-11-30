@@ -133,7 +133,10 @@ leave its MX and routing rules alone until you have a separate cutover plan.
 3. **Deploy, then create an [inbound webhook](https://nightmail.dev/docs/tags/inbound-webhooks.md)**
    at `https://<your-worker-url>/api/webhooks/nightmail` and use the full URL as
    its display name so Quickinbox can distinguish it from other webhooks. Subscribe to
-   `message.received` for all addresses. Sending alone doesn't need a webhook.
+   `message.received` for all addresses and leave retry attempts at their default.
+   Quickinbox saves the email before processing attachments. It gives transient
+   attachment failures up to three processing attempts, then keeps the body and
+   any attachments it could store. Sending alone doesn't need a webhook.
    Save the signing secret shown when you create it, and set `APP_URL` to the
    Worker's public URL so Admin can check the webhook during setup.
 
