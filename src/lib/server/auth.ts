@@ -425,12 +425,65 @@ export async function setUserPassword(
 	}
 
 	// Password rotation must cut off every login path, including long-lived keys.
-	await db.batch([
+	await db.batch(revokeLoginPaths(db, userId));
+}
+
+/**
+ * Every way a user can be signed in without typing their password: web and
+ * mobile sessions, API keys, MCP grants and authorization codes, and mobile
+ * pairing codes not yet redeemed (redeeming one mints a session). Anything
+ * that changes a password runs all of these, so a new kind of credential is
+ * added here rather than at each caller.
+ */
+function revokeLoginPaths(db: D1Database, userId: string) {
+	return [
 		db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM api_tokens WHERE user_id = ?').bind(userId),
 		db.prepare('DELETE FROM oauth_grants WHERE user_id = ?').bind(userId),
-		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId)
+		db.prepare('DELETE FROM oauth_codes WHERE user_id = ?').bind(userId),
+		db.prepare('DELETE FROM pairing_codes WHERE user_id = ?').bind(userId)
+	];
+}
+
+/**
+ * An admin gives another user a temporary password they must replace at their
+ * next sign-in, through the same first-login setup a new account goes through.
+ *
+ * One batch: the new hash, the setup requirement and the sign-out of every
+ * login path commit together or not at all, so nothing signed in before the
+ * reset survives it. Admins reset their own password elsewhere; doing it here
+ * would lock them into setup.
+ */
+export async function resetUserPassword(
+	db: D1Database,
+	actor: User,
+	targetId: string,
+	temporaryPassword: string
+): Promise<void> {
+	if (!actor.is_admin) {
+		throw new Error('Only admins can reset passwords');
+	}
+	if (actor.id === targetId) {
+		throw new Error('You cannot reset your own password from Admin');
+	}
+	if (temporaryPassword.length < 8) {
+		throw new Error('Password must be at least 8 characters');
+	}
+	if (temporaryPassword.length > 1024) {
+		throw new Error('Password must be 1024 characters or fewer');
+	}
+
+	const password_hash = await hashPassword(temporaryPassword);
+	const [updated] = await db.batch([
+		db
+			.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?')
+			.bind(password_hash, targetId),
+		...revokeLoginPaths(db, targetId)
 	]);
+
+	if ((updated.meta.changes ?? 0) === 0) {
+		throw new Error('User not found');
+	}
 }
 
 export async function completeFirstLogin(

@@ -1,5 +1,5 @@
 import { json, type RequestHandler } from '@sveltejs/kit';
-import { deleteUser, setUserAdmin, setUserPassword } from '$lib/server/auth';
+import { deleteUser, resetUserPassword, setUserAdmin, setUserPassword } from '$lib/server/auth';
 
 export const PATCH: RequestHandler = async ({ params, request, locals, platform }) => {
 	if (!locals.user?.is_admin) {
@@ -9,12 +9,31 @@ export const PATCH: RequestHandler = async ({ params, request, locals, platform 
 	const db = platform?.env.DB;
 	if (!db) return json({ error: 'Database unavailable' }, { status: 503 });
 
-	const body = (await request.json()) as { password?: unknown; isAdmin?: unknown };
+	// `password` sets a permanent password (the CLI's `users passwd`);
+	// `temporaryPassword` is the Admin reset, which the user must replace at
+	// their next sign-in.
+	const body = (await request.json()) as {
+		password?: unknown;
+		temporaryPassword?: unknown;
+		isAdmin?: unknown;
+	};
 	const hasPassword = body.password !== undefined;
+	const hasTemporaryPassword = body.temporaryPassword !== undefined;
 	const hasRole = body.isAdmin !== undefined;
 
-	if (!hasPassword && !hasRole) {
+	if (!hasPassword && !hasTemporaryPassword && !hasRole) {
 		return json({ error: 'Nothing to update' }, { status: 400 });
+	}
+
+	if (hasPassword && hasTemporaryPassword) {
+		return json({ error: 'Send either password or temporaryPassword, not both' }, { status: 400 });
+	}
+
+	if (
+		hasTemporaryPassword &&
+		(typeof body.temporaryPassword !== 'string' || !body.temporaryPassword)
+	) {
+		return json({ error: 'Temporary password is required' }, { status: 400 });
 	}
 
 	if (hasRole && typeof body.isAdmin !== 'boolean') {
@@ -32,6 +51,10 @@ export const PATCH: RequestHandler = async ({ params, request, locals, platform 
 
 		if (hasPassword) {
 			await setUserPassword(db, params.id!, body.password as string);
+		}
+
+		if (hasTemporaryPassword) {
+			await resetUserPassword(db, locals.user, params.id!, body.temporaryPassword as string);
 		}
 
 		return json({ ok: true });

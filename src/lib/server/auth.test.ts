@@ -6,9 +6,11 @@ import {
 	completeFirstLogin,
 	deleteUser,
 	getAuthenticatedSession,
-	setUserAdmin
+	resetUserPassword,
+	setUserAdmin,
+	setUserPassword
 } from './auth';
-import { hashPassword } from './crypto';
+import { hashPassword, verifyPassword } from './crypto';
 
 const actor: User = {
 	id: 'admin-1',
@@ -396,6 +398,114 @@ describe('completeFirstLogin', () => {
 					password: 'temporary-password'
 				}),
 			/different from the temporary password/
+		);
+	});
+});
+
+const LOGIN_PATH_TABLES = ['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'pairing_codes'];
+
+/** Records every statement with its bound values; `updateChanges` is what the UPDATE reports. */
+function mockPasswordDb(options: { updateChanges: number }) {
+	const batches: { sql: string; args: unknown[] }[][] = [];
+	const runs: { sql: string; args: unknown[] }[] = [];
+
+	const db = {
+		prepare(sql: string) {
+			return {
+				bind(...args: unknown[]) {
+					return {
+						sql,
+						args,
+						async run() {
+							runs.push({ sql, args });
+							return { meta: { changes: sql.startsWith('UPDATE users') ? options.updateChanges : 0 } };
+						}
+					};
+				}
+			};
+		},
+		async batch(statements: { sql: string; args: unknown[] }[]) {
+			batches.push(statements.map(({ sql, args }) => ({ sql, args })));
+			return statements.map(({ sql }) => ({
+				results: [],
+				meta: { changes: sql.startsWith('UPDATE users') ? options.updateChanges : 0 }
+			}));
+		}
+	} as unknown as D1Database;
+
+	return { db, batches, runs };
+}
+
+describe('resetUserPassword', () => {
+	test('sets the temporary password, requires setup and signs out every login path in one batch', async () => {
+		const { db, batches, runs } = mockPasswordDb({ updateChanges: 1 });
+
+		await resetUserPassword(db, actor, targetRow.id, 'temporary-pass');
+
+		assert.equal(runs.length, 0, 'nothing is written outside the batch');
+		assert.equal(batches.length, 1);
+		const [update, ...revocations] = batches[0];
+		assert.match(update.sql, /^UPDATE users SET password_hash = \?, must_change_password = 1 WHERE id = \?$/);
+		assert.equal(update.args[1], targetRow.id);
+		assert.ok(await verifyPassword('temporary-pass', update.args[0] as string));
+		assert.deepEqual(
+			revocations.map(({ sql }) => sql.match(/^DELETE FROM (\w+) WHERE user_id = \?$/)?.[1]),
+			LOGIN_PATH_TABLES
+		);
+		for (const { args } of revocations) assert.deepEqual(args, [targetRow.id]);
+	});
+
+	test('refuses to reset your own password', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, actor, actor.id, 'temporary-pass'),
+			/your own password/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('refuses a non-admin actor', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, { ...actor, is_admin: false }, targetRow.id, 'temporary-pass'),
+			/Only admins/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('refuses passwords outside 8 to 1024 characters', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await assert.rejects(() => resetUserPassword(db, actor, targetRow.id, 'short'), /at least 8/);
+		await assert.rejects(
+			() => resetUserPassword(db, actor, targetRow.id, 'x'.repeat(1025)),
+			/1024 characters or fewer/
+		);
+		assert.equal(batches.length, 0);
+	});
+
+	test('reports a missing user', async () => {
+		const { db } = mockPasswordDb({ updateChanges: 0 });
+
+		await assert.rejects(
+			() => resetUserPassword(db, actor, 'no-such-user', 'temporary-pass'),
+			/User not found/
+		);
+	});
+});
+
+describe('setUserPassword', () => {
+	test('signs out every login path, including unredeemed pairing codes', async () => {
+		const { db, batches } = mockPasswordDb({ updateChanges: 1 });
+
+		await setUserPassword(db, targetRow.id, 'new-password');
+
+		assert.equal(batches.length, 1);
+		assert.deepEqual(
+			batches[0].map(({ sql }) => sql.match(/^DELETE FROM (\w+) WHERE user_id = \?$/)?.[1]),
+			LOGIN_PATH_TABLES
 		);
 	});
 });
