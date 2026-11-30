@@ -28,7 +28,7 @@ export function createNightmailProvider(apiKey: string): EmailProvider {
 					to: list(input.to),
 					...(input.cc?.length ? { cc: list(input.cc) } : {}),
 					...(input.bcc?.length ? { bcc: list(input.bcc) } : {}),
-					replyTo: [input.from.address],
+					replyTo: [input.replyToAddress ?? input.from.address],
 					subject: input.subject,
 					text: input.text,
 					...(input.html ? { html: input.html } : {}),
