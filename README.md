@@ -14,7 +14,7 @@ no servers to maintain.
 - **Attachments** — inbound files land in R2, outbound files upload from the composer
 - **Safe HTML** — received HTML renders in a sandboxed iframe
 - **Multiple domains and users** — per-user addresses, admin catch-all, unrouted-mail view; the combined inbox tags each conversation with the address it arrived on and can filter by it
-- **Delivery status** — delivered / bounced / complained tracking
+- **Delivery status** — track accepted sends, plus delivered / bounced / complained events with Resend
 - **REST API, CLI, and MCP server** — send and read mail from scripts, the terminal, or AI agents
 - **Hosted MCP with OAuth** — paste `https://your-instance/mcp` into Claude, Cursor, or ChatGPT and approve access in the browser; disconnect apps from Settings
 - **Inbox tabs** — optional TypeSafe classification into Primary, Social, Promotions, Updates, Forums, plus a spam mailbox
@@ -48,34 +48,35 @@ You need:
 
 1. A domain you control
 2. A [Cloudflare](https://dash.cloudflare.com) account
-3. Either a [Resend](https://resend.com) account, **or** the domain on Cloudflare DNS plus a Workers paid plan
+3. A [Nightmail](https://nightmail.dev) account (the default), a [Resend](https://resend.com) account, or a domain on Cloudflare DNS with a Workers paid plan
 
 ## Updating an existing install
 
-If you already deployed from this repo, pulling updates only changes the product name in the UI and docs. It does **not** rename your Worker, D1 database, or R2 bucket — leave those as they are (often `quickmail` / `quickmail-attachments`). Existing `qm_live_` API keys keep working, and `quickmail` remains a CLI alias.
+Follow the [upgrade steps](#updating-an-existing-installation) before deploying. Keep your existing Worker, D1 database, and R2 bucket names (often `quickmail` / `quickmail-attachments`). Existing `qm_live_` API keys keep working, and `quickmail` remains a CLI alias.
 
 ## Choosing a mail provider
 
-Use **Admin → Domains** to choose receiving and sending per hostname. They use
-the same provider by default, or you can split them (for example, Cloudflare
-receiving and Resend sending). D1 stores those choices. New domains do not need
-an environment list, code change, or redeploy once the required runtime
-credentials and bindings are in place. Do not point a hostname's inbound MX at
-both providers.
+Use **Admin → Domains** to choose receiving and sending per hostname. Nightmail
+is the default for new domains. You can use one provider for both directions or
+split them (for example, Cloudflare receiving and Nightmail sending). D1 stores
+those choices. New domains do not need an environment list, code change, or
+redeploy once the required runtime credentials and bindings are in place. Point
+a hostname's inbound MX at only one provider.
 
 `quickinbox domains list` remains available. Domain connection and disconnection
 now require an admin browser session; do them in **Admin → Domains**.
 
-|                 | [Resend](https://resend.com)             | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) |
-| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| Outbound        | Resend API                               | Workers `env.EMAIL.send()`                                                    |
-| Inbound         | Webhook → `/api/webhooks/resend`         | Worker `email()` handler                                                      |
-| DNS             | Any DNS host                             | **Cloudflare DNS required**                                                   |
-| Cost            | Resend free tier + Cloudflare            | Requires a **Workers paid** plan                                              |
-| Delivery events | `delivered`, `bounced`, `complained`, …  | Accepted send is stored as `sent`                                             |
+|                 | [Nightmail](https://nightmail.dev)                   | [Resend](https://resend.com)            | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) |
+| --------------- | ---------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------- |
+| Outbound        | Nightmail API                                        | Resend API                             | Workers `env.EMAIL.send()`                                                   |
+| Inbound         | Webhook → `/api/webhooks/nightmail`                   | Webhook → `/api/webhooks/resend`        | Worker `email()` handler                                                     |
+| DNS             | Any DNS host                                         | Any DNS host                           | **Cloudflare DNS required**                                                  |
+| Cost            | Free tier (5,000 sent and 20,000 received per month) + Cloudflare | Resend free tier + Cloudflare | Requires a **Workers paid** plan                                             |
+| Delivery events | Accepted send is stored as `sent`; see Nightmail logs for outcomes | `delivered`, `bounced`, `complained`, … | Accepted send is stored as `sent`                                      |
 
-Pick Resend if your DNS lives elsewhere or you already use it. Pick Cloudflare
-Email if the zone is already on Cloudflare and you want everything on one account.
+Pick Nightmail for a new setup on any DNS host. Use Resend if you already use it
+or want delivery events in Quickinbox. Use Cloudflare Email if the zone is on
+Cloudflare DNS and you want everything on one account.
 
 ## Manual setup
 
@@ -112,7 +113,35 @@ Follow the provider tracks you need. Configure credentials and bindings on the
 Worker, then add and recheck domains in Admin. If a hostname already has mail,
 leave its MX and routing rules alone until you have a separate cutover plan.
 
-### Track A — Resend
+### Track A — Nightmail
+
+1. **For sending**, add your domain in Nightmail, publish the sending records it
+   shows, and verify the domain. Create an API key with Send and Read access for
+   your domain, then set `NIGHTMAIL_API_KEY`.
+
+   ```bash
+   bunx wrangler secret put NIGHTMAIL_API_KEY
+   ```
+
+2. **For receiving**, grant the runtime key Read access to inbound messages and
+   attachments. In Nightmail, choose the hostname you're adding to Quickinbox as
+   the receiving host itself. Enable receiving with the catch-all set to create
+   addresses, and publish the Nightmail MX for that hostname when you're ready.
+   Leave any existing MX in place until you've planned the cutover.
+
+3. **Deploy, then create an [inbound webhook](https://nightmail.dev/docs/tags/inbound-webhooks.md)**
+   at `https://<your-worker-url>/api/webhooks/nightmail` and use the full URL as
+   its display name so Quickinbox can distinguish it from other webhooks. Subscribe to
+   `message.received` for all addresses. Sending alone doesn't need a webhook.
+   Save the signing secret shown when you create it, and set `APP_URL` to the
+   Worker's public URL so Admin can check the webhook during setup.
+
+   ```bash
+   bunx wrangler secret put NIGHTMAIL_WEBHOOK_SECRET
+   bun run deploy
+   ```
+
+### Track B — Resend
 
 1. **For sending**, add and verify the domain in Resend (**Domains → Add Domain**),
    enable **Sending**, and publish the sending records Resend shows (DKIM and SPF).
@@ -156,7 +185,7 @@ While testing, a DMARC record on `_dmarc` is recommended:
 `v=DMARC1; p=none; rua=mailto:you@yourdomain.com; pct=100; adkim=s; aspf=s`
 (tighten to `p=quarantine` later).
 
-### Track B — Cloudflare Email Service
+### Track C — Cloudflare Email Service
 
 The zone must use **Cloudflare DNS**.
 
@@ -215,6 +244,15 @@ account/resource, and displayed changes. Quickinbox rechecks the provider and
 DNS before applying it. If a request times out, recheck before starting another
 approval: the provider might already have applied it.
 
+- **Nightmail:** `NIGHTMAIL_SETUP_API_KEY` is a separate, revocable key in the
+  same workspace as the runtime key; Quickinbox checks the workspace with
+  `/v1/me`. The setup key allows Quickinbox to create and verify the sending
+  domain, select the receiving host, and enable receiving with the catch-all
+  set to create addresses. Quickinbox doesn't force activation or write MX
+  records. Create the inbound webhook and save its signing secret manually.
+  Nightmail only exposes the final four characters of the URL, so Quickinbox
+  checks the display name and suffix but can't confirm the actual URL or the
+  signing secret. Test delivery before relying on it.
 - **Resend:** `RESEND_SETUP_API_KEY` is a separate, revocable full-access grant;
   `RESEND_SETUP_ACCOUNT_KEY_ID` is an API key ID visible in that team's key
   list, not a secret. Quickinbox checks team membership through the documented
@@ -251,18 +289,26 @@ approval: the provider might already have applied it.
 
 ### Updating an existing installation
 
-Back up D1, apply the append-only `0031_managed_domains.sql` migration before
-starting the new Worker, and keep the existing runtime bindings, credentials
-and `EMAIL_PROVIDER`. The migration adds columns and approval storage without
-rewriting IDs, mailbox ownership, mail, or status. In **Admin → Domains →
-Review legacy domains**, import unambiguous mappings. In Cloudflare-mode
-deployments the old runtime could receive through either provider irrespective
-of a row's ID, so connected domains stay on that compatibility path until you
-check the current inbound provider and approve pinning it in Admin. Don't
-change the deployment default until those domains are pinned. Unconnected names from a Cloudflare
-legacy list can be added as pending, not verified. Once imported, the choices
-live in D1. Disconnect is reversible and keeps mailboxes and an explicit
-tombstone, so old discovery cannot silently reconnect the name.
+Back up D1, then apply any pending migrations, including `0031_managed_domains.sql`
+and `0032_nightmail_provider.sql`, before starting the new Worker. The migrations
+preserve domain IDs, mailbox ownership, mail, and status. Keep your existing
+runtime bindings and credentials.
+
+Pinned domains stay on their saved providers. With `EMAIL_PROVIDER` unset, new
+domains preselect Nightmail while unpinned legacy domains keep the original
+Resend behavior. Keep an explicit `EMAIL_PROVIDER=cloudflare` or
+`EMAIL_PROVIDER=resend` if you set it for your installation. To switch a live
+domain, go to **Admin → Domains**, use **Change receiving provider** or
+**Change sending provider**, and review that direction's setup before activating
+it. Don't change an existing MX until you're ready to cut over receiving.
+
+In **Admin → Domains → Review legacy domains**, import unambiguous mappings.
+Cloudflare-mode deployments could receive through either of the original
+providers regardless of a row's ID, so connected domains stay on that
+compatibility path until you check the current inbound provider and approve
+pinning it. Unconnected names from a Cloudflare legacy list can be added as
+pending, not verified. Disconnect is reversible and keeps mailboxes and an
+explicit tombstone, so old discovery cannot silently reconnect the name.
 
 After deployment, check an existing mailbox in both directions first. Then use
 two test domains you control: one with a single provider and one split. Recheck
@@ -274,8 +320,9 @@ is unchanged.
 
 For rollback, keep the additive migration and restore the preceding Worker and
 its original bindings/config only if you haven't switched live routes. The
-older Worker ignores managed directions and disconnects and cannot safely serve
-a mixed installation. If any provider or DNS changes were approved, record and
+preceding Worker reads the old provider columns and won't see new or changed
+routes saved after `0032`. Workers from before `0031` also ignore managed
+directions and disconnects. If any provider or DNS changes were approved, record and
 reconcile those at the provider before rolling back runtime routing; reverting
 the code or D1 does not undo external changes. Keep the previous provider able
 to retain and replay inbound mail through a separate cutover window.

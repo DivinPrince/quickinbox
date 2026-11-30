@@ -14,7 +14,7 @@ export type SetupStep = {
 	reference: string | null;
 };
 
-export type SetupAction = 'resend-create' | 'resend-enable' | 'resend-verify' | 'cf-enable' | 'add-dns'
+export type SetupAction = 'resend-create' | 'resend-enable' | 'resend-verify' | 'nightmail-create' | 'nightmail-verify' | 'nightmail-receive' | 'cf-enable' | 'add-dns'
 	| 'activate-outbound' | 'activate-outbound-manual' | 'switch-inbound' | 'switch-outbound' | 'adopt-legacy' | 'disconnect' | 'reconnect';
 
 export type SetupOperation = {
@@ -29,6 +29,7 @@ export type SetupOperation = {
 	pinOutbound?: EmailProviderKind;
 	verified?: boolean;
 	capabilities?: { sending?: 'enabled' | 'disabled'; receiving?: 'enabled' | 'disabled' };
+	receiving?: { host: string | null; enable: boolean };
 	records?: DnsRecord[];
 	current: string[];
 	proposed: string[];

@@ -1,5 +1,6 @@
 import type { AvailableDomain, MailAddress } from '$lib/types';
 import {
+	isProviderKind,
 	parseMailDomains,
 	ProviderError,
 	toAvailableDomain,
@@ -12,8 +13,9 @@ import { SendAttemptError } from './send-attempts';
 import { SendPolicyError } from './send-policy';
 import { createCloudflareProvider } from './providers/cloudflare-provider';
 import { createResendProvider, getResendReceivingClient } from './providers/resend-provider';
+import { createNightmailProvider } from './providers/nightmail-provider';
 import type { ResendClient } from './resend';
-import { getDomain } from './domains';
+import { getDomain, legacyOutboundProvider, type ManagedDomain } from './domains';
 import { domainOf } from './email-address';
 
 export { ConfigError } from './errors';
@@ -21,19 +23,30 @@ export { ProviderError } from './email-provider';
 
 type PlatformLike = App.Platform | undefined | null;
 
-export function getEmailProviderKind(platform: PlatformLike): EmailProviderKind {
+/** EMAIL_PROVIDER as set, or null when unset. */
+export function configuredProviderKind(platform: PlatformLike): EmailProviderKind | null {
 	const raw = platform?.env.EMAIL_PROVIDER?.trim().toLowerCase();
-	if (!raw || raw === 'resend') return 'resend';
-	if (raw === 'cloudflare') return 'cloudflare';
-	throw new ConfigError(`Unknown EMAIL_PROVIDER "${platform?.env.EMAIL_PROVIDER}". Use "resend" or "cloudflare".`);
+	if (!raw) return null;
+	if (isProviderKind(raw)) return raw;
+	throw new ConfigError(`Unknown EMAIL_PROVIDER "${platform?.env.EMAIL_PROVIDER}". Use "nightmail", "cloudflare" or "resend".`);
+}
+
+/** The provider new domains and first-run setup start with. */
+export function getEmailProviderKind(platform: PlatformLike): EmailProviderKind {
+	return configuredProviderKind(platform) ?? 'nightmail';
 }
 
 export function safeEmailProviderKind(platform: PlatformLike): EmailProviderKind {
 	try {
 		return getEmailProviderKind(platform);
 	} catch {
-		return 'resend';
+		return 'nightmail';
 	}
+}
+
+/** Where an unpinned legacy domain sends; Nightmail never adopts one implicitly. */
+export function legacyOutboundFor(platform: PlatformLike, domain: Pick<ManagedDomain, 'id' | 'name'>): EmailProviderKind {
+	return legacyOutboundProvider(configuredProviderKind(platform), domain);
 }
 
 export function getEmailProvider(platform: PlatformLike, kind = getEmailProviderKind(platform)): EmailProvider {
@@ -56,6 +69,15 @@ export function getEmailProvider(platform: PlatformLike, kind = getEmailProvider
 			}
 			return createCloudflareProvider(email, platform?.env.CLOUDFLARE_MAIL_DOMAINS ?? '');
 		}
+		case 'nightmail': {
+			const apiKey = platform?.env.NIGHTMAIL_API_KEY;
+			if (!apiKey) {
+				throw new ConfigError(
+					'NIGHTMAIL_API_KEY is not set. Add it with `wrangler secret put NIGHTMAIL_API_KEY` (or to .dev.vars locally).'
+				);
+			}
+			return createNightmailProvider(apiKey);
+		}
 		default: {
 			const _never: never = kind;
 			return _never;
@@ -73,7 +95,7 @@ export function outboundProviderFor(platform: PlatformLike) {
 		if (domain.outbound_provider && !domain.outbound_active) {
 			throw new ProviderError(409, 'sender_setup_pending', 'Finish sending setup in Admin → Domains');
 		}
-		return getEmailProvider(platform, domain.outbound_provider ?? getEmailProviderKind(platform));
+		return getEmailProvider(platform, domain.outbound_provider ?? legacyOutboundFor(platform, domain));
 	};
 }
 
@@ -85,6 +107,8 @@ export function hasProviderConfigured(platform: PlatformLike): boolean {
 				return Boolean(platform?.env.RESEND_API_KEY);
 			case 'cloudflare':
 				return Boolean(platform?.env.EMAIL) && parseMailDomains(platform?.env.CLOUDFLARE_MAIL_DOMAINS).length > 0;
+			case 'nightmail':
+				return Boolean(platform?.env.NIGHTMAIL_API_KEY);
 			default: {
 				const _never: never = kind;
 				return _never;
@@ -126,6 +150,8 @@ export function providerLoadError(kind: EmailProviderKind, error: unknown): stri
 			return 'Could not reach Resend. Check the API key and try again.';
 		case 'cloudflare':
 			return 'Could not load Cloudflare Email domains. Check EMAIL_PROVIDER and CLOUDFLARE_MAIL_DOMAINS.';
+		case 'nightmail':
+			return 'Could not reach Nightmail. Check NIGHTMAIL_API_KEY and try again.';
 		default: {
 			const _never: never = kind;
 			return _never;

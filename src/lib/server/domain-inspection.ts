@@ -1,19 +1,26 @@
 import type { Direction, DnsRecord, SetupInspection, SetupOperation, SetupStep } from '$lib/domain-setup';
 import type { EmailProviderKind } from '$lib/types';
 import { inspectCloudflareRouting, inspectCloudflareSending, findCloudflareZone, missingCloudflareRecords, permissionsForZone, CloudflareSetupError } from './cloudflare-domain-setup';
-import { getEmailProviderKind } from './context';
+import { legacyOutboundFor } from './context';
 import { describeMx, dnsRecord, inspectDns, recordKey } from './domain-dns';
 import { legacyInboundProvider, type ManagedDomain } from './domains';
+import { createNightmailClient, NightmailError } from './nightmail';
 import { createResendClient, ResendError } from './resend';
 
 type Zone = NonNullable<Awaited<ReturnType<typeof findCloudflareZone>>>;
 type Dns = Awaited<ReturnType<typeof inspectDns>>;
-const denied = (error: unknown) => (error instanceof ResendError || error instanceof CloudflareSetupError) && (error.status === 401 || error.status === 403);
+const denied = (error: unknown) => (error instanceof ResendError || error instanceof CloudflareSetupError || error instanceof NightmailError) && (error.status === 401 || error.status === 403);
+const manualReason = { resend: ['resendManualIn', 'resendManualOut'], cloudflare: ['cfManualIn', 'cfManualOut'], nightmail: ['nightmailManualIn', 'nightmailManualOut'] } as const;
+const consoleUrl = {
+	resend: ['https://resend.com/domains', 'https://resend.com/domains'],
+	cloudflare: ['https://dash.cloudflare.com/?to=/:account/email-service/routing', 'https://dash.cloudflare.com/?to=/:account/email-service/sending'],
+	nightmail: ['https://nightmail.dev', 'https://nightmail.dev']
+} as const;
 const reference = (zone: Zone, id: string) => `${zone.account.id}/${zone.id}/${id}`;
 
 export function currentProvider(env: App.Platform['env'], domain: ManagedDomain, direction: Direction): EmailProviderKind {
 	return direction === 'inbound' ? domain.inbound_provider ?? legacyInboundProvider(domain) :
-		domain.outbound_provider ?? getEmailProviderKind({ env } as App.Platform);
+		domain.outbound_provider ?? legacyOutboundFor({ env } as App.Platform, domain);
 }
 
 function mxMatches(current: DnsRecord[], target: DnsRecord[]) {
@@ -28,20 +35,22 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 	const zone = await findCloudflareZone(env, dns.authority).catch(() => null);
 	const scopes = zone ? await permissionsForZone(env, zone) : [];
 	const operations: SetupOperation[] = [];
-	const webhook = env.APP_URL ? `${env.APP_URL.replace(/\/$/, '')}/api/webhooks/resend` : null;
+	const appUrl = env.APP_URL?.replace(/\/$/, '');
+	const webhook = appUrl ? `${appUrl}/api/webhooks/resend` : null;
+	const nightmailWebhook = appUrl ? `${appUrl}/api/webhooks/nightmail` : null;
 	const result: SetupInspection = {
 		name, authority: dns.authority, operations,
 		inbound: {
-			provider: inbound, state: 'manual', reason: inbound === 'resend' ? 'resendManualIn' : 'cfManualIn', records: [],
-			current: dns.mx ? describeMx(dns.mx) : [], proposed: [],
-			url: inbound === 'resend' ? 'https://resend.com/domains' : 'https://dash.cloudflare.com/?to=/:account/email-service/routing', reference: null
+			provider: inbound, state: 'manual', reason: manualReason[inbound][0], records: [],
+			current: dns.mx ? describeMx(dns.mx) : [], proposed: [], url: consoleUrl[inbound][0], reference: null
 		},
 		outbound: {
-			provider: outbound, state: 'manual', reason: outbound === 'resend' ? 'resendManualOut' : 'cfManualOut', records: [], current: [], proposed: [],
-			url: outbound === 'resend' ? 'https://resend.com/domains' : 'https://dash.cloudflare.com/?to=/:account/email-service/sending', reference: null
+			provider: outbound, state: 'manual', reason: manualReason[outbound][1], records: [], current: [], proposed: [],
+			url: consoleUrl[outbound][1], reference: null
 		}
 	};
 	result.inbound.proposed = inbound === 'resend' ? ['Resend → ' + (webhook ?? '/api/webhooks/resend')] :
+		inbound === 'nightmail' ? ['Nightmail → ' + (nightmailWebhook ?? '/api/webhooks/nightmail')] :
 		['Cloudflare Email Routing → ' + (env.CLOUDFLARE_SETUP_WORKER ?? 'Quickinbox Worker')];
 	const relevant = (direction: Direction) => !change || change.direction === direction;
 	const allowWrites = !domain.disconnected_at;
@@ -152,6 +161,92 @@ export async function inspectDomain(env: App.Platform['env'], domain: ManagedDom
 				}
 			} else if (!mismatch) {
 				for (const step of steps.filter((step) => step.state === 'manual' && step.reason !== 'resendWebhook')) step.state = 'permission';
+			}
+			if (receiving && result.inbound.state === 'dns') await addDNSOperation(result.inbound, 'inbound');
+			if (sending && result.outbound.state === 'dns') await addDNSOperation(result.outbound, 'outbound');
+		} catch (error) {
+			for (const step of steps) { step.state = denied(error) ? 'permission' : 'unavailable'; }
+		}
+	}
+
+	if (inbound === 'nightmail' || outbound === 'nightmail') {
+		const receiving = inbound === 'nightmail' && relevant('inbound');
+		const sending = outbound === 'nightmail' && relevant('outbound');
+		const steps = [receiving ? result.inbound : null, sending ? result.outbound : null].filter((step): step is SetupStep => !!step);
+		const readKey = env.NIGHTMAIL_SETUP_API_KEY || env.NIGHTMAIL_API_KEY;
+		if (!readKey) for (const step of steps) step.state = 'permission';
+		else if (steps.length) try {
+			const client = createNightmailClient(readKey);
+			const matches = (await client.listDomains()).filter((row) => row.name?.toLowerCase() === name);
+			const remote = matches.length === 1 ? await client.getDomain(matches[0].id) : null;
+			if (matches.length > 1 || (remote && (remote.name?.toLowerCase() !== name || remote.id !== matches[0].id))) throw new Error('Nightmail domain identity is ambiguous');
+			const pinned = [receiving && change?.direction !== 'inbound' ? domain.inbound_ref : null, sending && change?.direction !== 'outbound' ? domain.outbound_ref : null].filter(Boolean);
+			const mismatch = pinned.some((id) => id !== remote?.id);
+			const runtimeKey = env.NIGHTMAIL_API_KEY;
+			const setupKey = env.NIGHTMAIL_SETUP_API_KEY;
+			const [identity, runtimeIdentity] = await Promise.all([
+				setupKey ? client.me().catch(() => null) : null,
+				runtimeKey && runtimeKey !== readKey ? createNightmailClient(runtimeKey).me().catch(() => null) : null
+			]);
+			const account = identity?.workspaceId;
+			const sameWorkspace = Boolean(account && account === runtimeIdentity?.workspaceId);
+			const grant = Boolean(setupKey && account && allowWrites && !mismatch && (!runtimeKey || runtimeKey === readKey || sameWorkspace));
+			const runtimeReady = Boolean(runtimeKey && (runtimeKey === readKey || sameWorkspace));
+			const hostedMx = dns.mx ?? [];
+			const inboundDomain = receiving && remote && !mismatch ? await client.getInboundDomain(remote.id).catch((error: unknown) => {
+				result.inbound.state = denied(error) ? 'permission' : 'unavailable';
+				return null;
+			}) : null;
+			const receivingRecords = (inboundDomain?.dns ?? remote?.dns?.filter((record) => record.purpose === 'receiving') ?? [])
+				.map((record) => dnsRecord(name, record)).filter((record): record is DnsRecord => record?.type === 'MX' && record.name === name);
+			const mxConflict = hostedMx.some((existing) => !receivingRecords.some((record) => recordKey(record) === recordKey(existing)));
+			const enabled = !!inboundDomain && !['off', 'disabling', 'disabled', 'failed'].includes(inboundDomain.status);
+			if (receiving) {
+				const step = result.inbound;
+				step.records = receivingRecords;
+				if (receivingRecords.length) step.proposed = [...describeMx(receivingRecords), ...step.proposed];
+				if (mxConflict) { step.state = 'conflict'; step.reason = 'mxConflict'; }
+				else if (remote && !mismatch) {
+					step.reference = remote.id;
+					if (enabled && inboundDomain.catchAll === 'create_address' && receivingRecords.length) {
+						const suffix = nightmailWebhook?.slice(-4);
+						const hook = suffix && env.NIGHTMAIL_WEBHOOK_SECRET && runtimeReady && (await client.listInboundWebhooks().catch(() => []))
+							.some((row) => row.name === nightmailWebhook && !row.paused && row.addressIds == null && row.eventTypes?.includes('message.received') &&
+								['nightmail', 'bane', 'inbound'].includes(row.format) && row.url?.endsWith(suffix));
+						if (inboundDomain.status !== 'active' || !mxMatches(hostedMx, receivingRecords)) { step.state = 'dns'; step.reason = 'nightmailDnsIn'; }
+						else if (!hook) step.reason = 'nightmailWebhook';
+						else { step.state = 'done'; step.reason = 'nightmailReadyIn'; }
+					}
+				}
+			}
+			if (sending && remote && !mismatch) {
+				const step = result.outbound;
+				step.records = (remote.dns ?? []).filter((record) => record.purpose === 'sending' || record.purpose === 'mail_from')
+					.map((record) => dnsRecord(name, record)).filter((record): record is DnsRecord => !!record);
+				step.reference = remote.id;
+				if (remote.sending !== 'verified') { step.state = step.records.length ? 'dns' : 'manual'; step.reason = step.records.length ? 'nightmailDnsOut' : 'nightmailManualOut'; }
+				else if (runtimeReady) { step.state = 'done'; step.reason = 'nightmailReadyOut'; }
+				else { step.state = 'permission'; step.reason = 'nightmailSendKey'; }
+			}
+			if (mismatch) for (const step of steps.filter((step) => step.state !== 'conflict')) { step.state = 'conflict'; step.reason = 'referenceConflict'; }
+			if (grant) {
+				const current = [...result.inbound.current];
+				if (!remote) {
+					operations.push({ action: 'nightmail-create', provider: 'nightmail', account, resource: name, current, proposed: [`${name} → Nightmail`] });
+				} else {
+					const host = receivingRecords.length ? null : name;
+					if (receiving && result.inbound.state === 'manual' && dns.mx != null && !mxConflict &&
+						(!enabled || host && inboundDomain?.catchAll === 'create_address')) {
+						operations.push({ action: 'nightmail-receive', direction: 'inbound', provider: 'nightmail', account, resource: remote.id, current,
+							receiving: { host, enable: !enabled }, proposed: [...result.inbound.proposed] });
+					}
+					if (sending && result.outbound.state === 'dns') {
+						operations.push({ action: 'nightmail-verify', provider: 'nightmail', account, resource: remote.id, current,
+							proposed: ['Nightmail'], records: result.outbound.records });
+					}
+				}
+			} else if (!mismatch) {
+				for (const step of steps.filter((step) => step.state === 'manual' && step.reason !== 'nightmailWebhook')) step.state = 'permission';
 			}
 			if (receiving && result.inbound.state === 'dns') await addDNSOperation(result.inbound, 'inbound');
 			if (sending && result.outbound.state === 'dns') await addDNSOperation(result.outbound, 'outbound');

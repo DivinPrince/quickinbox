@@ -3,6 +3,7 @@
 	import type { EmailProviderKind } from '$lib/types';
 	import CloudflareMark from './CloudflareMark.svelte';
 	import Logo from './Logo.svelte';
+	import NightmailMark from './NightmailMark.svelte';
 	import ResendMark from './ResendMark.svelte';
 
 	let {
@@ -31,6 +32,10 @@
 		{#if kind === 'cloudflare'}
 			<span class="mark" title="Cloudflare">
 				<CloudflareMark {size} />
+			</span>
+		{:else if kind === 'nightmail'}
+			<span class="mark" title="Nightmail">
+				<NightmailMark {size} />
 			</span>
 		{:else}
 			<span class="mark" title="Resend">

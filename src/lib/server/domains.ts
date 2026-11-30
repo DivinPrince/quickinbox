@@ -16,8 +16,8 @@ type DomainRow = {
 	catchall_user_id: string | null;
 	created_at: string;
 	synced_at: string | null;
-	inbound_provider: EmailProviderKind | null;
-	outbound_provider: EmailProviderKind | null;
+	inbound_provider_kind: EmailProviderKind | null;
+	outbound_provider_kind: EmailProviderKind | null;
 	inbound_ref: string | null;
 	outbound_ref: string | null;
 	disconnected_at: string | null;
@@ -25,8 +25,8 @@ type DomainRow = {
 	outbound_active: number;
 };
 
-export type ManagedDomain = Domain & Pick<DomainRow,
-	'inbound_provider' | 'outbound_provider' | 'inbound_ref' | 'outbound_ref' | 'disconnected_at' | 'routing_revision' | 'outbound_active'>;
+export type ManagedDomain = Domain & { inbound_provider: EmailProviderKind | null; outbound_provider: EmailProviderKind | null } & Pick<DomainRow,
+	'inbound_ref' | 'outbound_ref' | 'disconnected_at' | 'routing_revision' | 'outbound_active'>;
 
 type AddressRow = {
 	id: string;
@@ -51,8 +51,8 @@ function mapDomain(row: DomainRow): ManagedDomain {
 		catchall_user_id: row.catchall_user_id,
 		created_at: row.created_at,
 		synced_at: row.synced_at,
-		inbound_provider: row.inbound_provider ?? null,
-		outbound_provider: row.outbound_provider ?? null,
+		inbound_provider: row.inbound_provider_kind ?? null,
+		outbound_provider: row.outbound_provider_kind ?? null,
 		inbound_ref: row.inbound_ref ?? null,
 		outbound_ref: row.outbound_ref ?? null,
 		disconnected_at: row.disconnected_at ?? null,
@@ -112,7 +112,7 @@ export async function connectLegacyDomain(db: D1Database, domain: ProviderDomain
 	await db
 		.prepare(
 			`INSERT INTO domains (id, name, status, region, sending_enabled, receiving_enabled, synced_at,
-			 inbound_provider, outbound_provider, inbound_ref, outbound_ref, outbound_active)
+			 inbound_provider_kind, outbound_provider_kind, inbound_ref, outbound_ref, outbound_active)
 			 VALUES (?, ?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?, 1) ON CONFLICT DO NOTHING`
 		)
 		.bind(
@@ -133,7 +133,7 @@ export async function connectLegacyDomain(db: D1Database, domain: ProviderDomain
 
 export async function addManagedDomain(db: D1Database, name: string, inbound: EmailProviderKind, outbound: EmailProviderKind) {
 	const id = crypto.randomUUID();
-	const { meta } = await db.prepare(`INSERT INTO domains (id, name, inbound_provider, outbound_provider)
+	const { meta } = await db.prepare(`INSERT INTO domains (id, name, inbound_provider_kind, outbound_provider_kind)
 		VALUES (?, ?, ?, ?) ON CONFLICT(name) DO NOTHING`).bind(id, name, inbound, outbound).run();
 	return meta.changes ? getDomain(db, id) : null;
 }
@@ -313,7 +313,12 @@ export function legacyInboundProvider(domain: Pick<Domain, 'id' | 'name'>): Emai
 	return domain.id.toLowerCase() === domain.name.toLowerCase() ? 'cloudflare' : 'resend';
 }
 
-export async function resolveInboundRecipients(db: D1Database, values: string[], provider: EmailProviderKind, legacyCloudflare = false) {
+/** EMAIL_PROVIDER still routes unpinned rows; set to Nightmail, each keeps the provider its id came from. */
+export function legacyOutboundProvider(configured: EmailProviderKind | null, domain: Pick<Domain, 'id' | 'name'>): EmailProviderKind {
+	return configured === 'nightmail' ? legacyInboundProvider(domain) : configured ?? 'resend';
+}
+
+export async function resolveInboundRecipients(db: D1Database, values: string[], provider: EmailProviderKind, configured: EmailProviderKind | null = null) {
 	const addresses = parseEmailAddresses(values);
 	const rows = new Map<string, DomainRow>();
 	for (const group of chunkIds([...new Set(addresses.flatMap((address) => domainOf(address) ?? []))])) {
@@ -329,9 +334,9 @@ export async function resolveInboundRecipients(db: D1Database, values: string[],
 	return addresses.map((address) => {
 		const domain = rows.get(domainOf(address) ?? '');
 		if (!domain) return { kind: 'unknown' } as const;
-		if (domain.disconnected_at || (domain.inbound_provider
-			? domain.inbound_provider !== provider
-			: provider === 'cloudflare' && !legacyCloudflare)) return { kind: 'wrong_provider' } as const;
+		if (domain.disconnected_at || (domain.inbound_provider_kind
+			? domain.inbound_provider_kind !== provider
+			: provider === 'nightmail' || provider === 'cloudflare' && legacyOutboundProvider(configured, domain) !== 'cloudflare')) return { kind: 'wrong_provider' } as const;
 		const candidate = matches.get(address);
 		const match = candidate?.domain_id === domain.id ? candidate : null;
 		const userId = match?.user_id ?? domain.catchall_user_id;

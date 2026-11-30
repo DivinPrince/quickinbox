@@ -3,7 +3,7 @@
  * Interactive first-run setup for Quickinbox.
  *
  * Installs tools, logs into Cloudflare, creates D1/R2, writes env and
- * wrangler config, and onboards a mail domain (Resend or Cloudflare Email).
+ * wrangler config, and onboards a mail domain (Nightmail, Cloudflare Email or Resend).
  *
  * Usage:
  *   bun run setup
@@ -69,7 +69,7 @@ wrangler config, and onboards your mail domain.
 
 Options:
   --domain <name>      Mail domain (e.g. example.com)
-  --provider <name>    resend | cloudflare
+  --provider <name>    nightmail (default) | cloudflare | resend
   --d1-name <name>     D1 database name (e.g. quickmail)
   --r2-name <name>     R2 bucket name (e.g. quickmail-attachments)
   --typesafe-api-key <key>
@@ -137,8 +137,8 @@ function parseArgs(argv) {
 	}
 	if (out.provider) {
 		out.provider = out.provider.trim().toLowerCase();
-		if (out.provider !== 'resend' && out.provider !== 'cloudflare') {
-			console.error('--provider must be "resend" or "cloudflare".');
+		if (!['nightmail', 'cloudflare', 'resend'].includes(out.provider)) {
+			console.error('--provider must be "nightmail", "cloudflare" or "resend".');
 			process.exit(1);
 		}
 	}
@@ -636,16 +636,18 @@ async function askDomain() {
 
 async function askProvider() {
 	if (args.provider) return args.provider;
-	if (args.yes) return 'resend';
+	if (args.yes) return 'nightmail';
 
 	log(`  ${c.bold('Mail provider')}`);
-	log('    1) Cloudflare Email  — zone already on Cloudflare DNS; Workers paid plan for sending');
-	log('    2) Resend            — any DNS host; Resend account');
+	log('    1) Nightmail         — any DNS host; Nightmail account (default)');
+	log('    2) Cloudflare Email  — zone already on Cloudflare DNS; Workers paid plan for sending');
+	log('    3) Resend            — any DNS host; Resend account');
 	while (true) {
-		const choice = await prompt('Choice (1/2)', '2');
-		if (choice === '1' || choice === 'cloudflare') return 'cloudflare';
-		if (choice === '2' || choice === 'resend') return 'resend';
-		warn('Enter 1 or 2.');
+		const choice = await prompt('Choice (1/2/3)', '1');
+		if (choice === '1' || choice === 'nightmail') return 'nightmail';
+		if (choice === '2' || choice === 'cloudflare') return 'cloudflare';
+		if (choice === '3' || choice === 'resend') return 'resend';
+		warn('Enter 1, 2 or 3.');
 	}
 }
 
@@ -865,6 +867,53 @@ async function setupCloudflare(domain, workerName, wranglerVer) {
 	};
 }
 
+async function listNightmailDomains(apiKey) {
+	const domains = [];
+	let cursor = null;
+	for (let page = 0; page < 50; page++) {
+		const query = new URLSearchParams({ limit: '10', refresh: 'false', ...(cursor ? { cursor } : {}) });
+		const response = await fetch(`https://nightmail.dev/v1/domains?${query}`, {
+			headers: { Authorization: `Bearer ${apiKey}` }, redirect: 'manual', signal: AbortSignal.timeout(10_000)
+		});
+		const raw = await response.text();
+		const parsed = raw ? parseJsonOutput(raw) : null;
+		if (!response.ok) throw new Error(parsed?.error?.message ?? `Nightmail API ${response.status}`);
+		domains.push(...(parsed?.data ?? []).filter((item) => !item.builtIn));
+		cursor = parsed?.nextCursor;
+		if (!cursor) break;
+	}
+	return domains;
+}
+
+async function setupNightmail(domain) {
+	log('  Create an API key in Nightmail → API keys with Send and Read on your domains.');
+	log(`  Add ${domain} in Nightmail, publish its sending records, and choose ${domain} itself as the receiving host.`);
+
+	let apiKey = '';
+	if (stdinStream.isTTY && !args.yes) {
+		apiKey = await promptSecret('Nightmail API key (blank to skip)');
+	} else {
+		warn('Skipped API key prompt. Set NIGHTMAIL_API_KEY later with wrangler secret put.');
+	}
+	if (!apiKey) return { apiKey: '', domainOk: false };
+
+	putSecret('NIGHTMAIL_API_KEY', apiKey);
+
+	try {
+		const domains = await listNightmailDomains(apiKey);
+		const match = domains.find((item) => item.name?.toLowerCase() === domain);
+		if (!match) {
+			warn(`${domain} is not in this Nightmail workspace yet. Add it, or add it later from Admin → Domains.`);
+			return { apiKey, domainOk: false };
+		}
+		ok(`${domain} is in Nightmail (sending ${match.sending}, receiving ${match.receiving})`);
+		return { apiKey, domainOk: match.sending === 'verified' };
+	} catch (error) {
+		warn(`Could not list Nightmail domains: ${error.message}`);
+		return { apiKey, domainOk: false };
+	}
+}
+
 async function listResendDomains(apiKey) {
 	const response = await fetch('https://api.resend.com/domains?limit=100', {
 		headers: { Authorization: `Bearer ${apiKey}` }
@@ -1067,7 +1116,19 @@ function printNextSteps(state) {
 	log(`\n${c.bold('Next')}`);
 	const app = state.publicUrl ? `${state.publicUrl}/setup` : 'the deployed URL /setup (or http://localhost:5173/setup after bun run dev)';
 
-	if (state.provider === 'cloudflare') {
+	if (state.provider === 'nightmail') {
+		let n = 1;
+		if (!state.nightmailDomainOk) {
+			log(`  ${n++}. In Nightmail, add ${state.domain}, publish the sending records it shows, and verify it.`);
+		}
+		log(`  ${n++}. Choose ${state.domain} itself as its receiving host, enable receiving, and publish the MX Nightmail shows.`);
+		log('     Leave an existing MX alone until you have planned the cutover.');
+		log(`  ${n++}. Create an inbound webhook in Nightmail → ${state.publicUrl ?? 'https://<worker>'}/api/webhooks/nightmail`);
+		log('     Use the full webhook URL as its display name; subscribe to message.received for every address.');
+		log('     Save the signing secret (shown once):');
+		log('     bunx wrangler secret put NIGHTMAIL_WEBHOOK_SECRET && bun run deploy');
+		log(`  ${n++}. Open ${app}, create the admin, then add ${state.domain} from Admin → Domains.`);
+	} else if (state.provider === 'cloudflare') {
 		if (state.useAddresses && state.deployed) {
 			log(`  1. Confirm catch-all: Email Routing → ${state.domain} → Catch-all → Send to a Worker → ${state.workerName}.`);
 			log('     Deploy tried to attach `*@' + state.domain + '` via wrangler `addresses`. If mail never arrives, set that catch-all in the dashboard.');
@@ -1128,7 +1189,7 @@ async function main() {
 	const domain = await askDomain();
 	ok(domain);
 	const provider = await askProvider();
-	ok(provider === 'cloudflare' ? 'Cloudflare Email' : 'Resend');
+	ok(provider === 'nightmail' ? 'Nightmail' : provider === 'cloudflare' ? 'Cloudflare Email' : 'Resend');
 
 	const wranglerVer = await ensureWrangler(provider === 'cloudflare');
 
@@ -1184,7 +1245,14 @@ async function main() {
 	section(6, total, 'Provider');
 	let useAddresses = false;
 	let resend = { apiKey: '', webhookSecret: '', domainOk: false };
-	if (provider === 'cloudflare') {
+	let nightmail = { apiKey: '', domainOk: false };
+	if (provider === 'nightmail') {
+		nightmail = await setupNightmail(domain);
+		if (nightmail.apiKey) {
+			upsertEnvFile(devVarsFile, { NIGHTMAIL_API_KEY: nightmail.apiKey });
+			ok('wrote NIGHTMAIL_API_KEY to .dev.vars');
+		}
+	} else if (provider === 'cloudflare') {
 		const cf = await setupCloudflare(domain, workerName, wranglerVer);
 		useAddresses = cf.useAddresses;
 	} else {
@@ -1241,6 +1309,7 @@ async function main() {
 		deployed,
 		publicUrl,
 		resendDomainOk: resend.domainOk,
+		nightmailDomainOk: nightmail.domainOk,
 		webhookSecret: resend.webhookSecret,
 		typesafeKey
 	});

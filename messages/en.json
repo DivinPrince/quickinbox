@@ -39,6 +39,7 @@
 		"accountTarget": "Account reference",
 		"zone": "Zone ID",
 		"resource": "Resource",
+		"receivingHost": "Receiving host",
 		"capabilities": "Capabilities",
 		"enabled": "Enabled",
 		"disabled": "Disabled",
@@ -79,6 +80,14 @@
 		"cfSendingDns": "Review the generated records under Cloudflare Email Sending for this hostname. Confirm DNS and recheck; a Worker binding alone doesn’t verify sending.",
 		"cfBinding": "Cloudflare’s sending records are present. Configure the EMAIL send_email binding before activating sending.",
 		"cfReadyOut": "The hostname is enabled in Cloudflare Email Sending and its sending records are present. Test delivery separately.",
+		"nightmailManualIn": "In Nightmail, add this domain, choose the domain itself as its receiving host and enable receiving with new recipients creating addresses. Publish the MX record it shows, and set up the inbound webhook separately.",
+		"nightmailManualOut": "In Nightmail, add this domain, publish the sending and MAIL FROM records it shows at your DNS host, then verify the domain.",
+		"nightmailDnsIn": "Add only the reviewed receiving MX at the authoritative DNS host; Nightmail starts receiving once it sees the record. If an existing mail host is in use, plan a separate cutover first.",
+		"nightmailDnsOut": "Add the Nightmail sending records at your DNS host, request verification in Nightmail, and recheck once DNS has propagated.",
+		"nightmailWebhook": "In Nightmail, create an inbound webhook for this installation’s /api/webhooks/nightmail endpoint with message.received for every address. Use the full webhook URL as its display name. Set its signing secret as NIGHTMAIL_WEBHOOK_SECRET in the Worker and set APP_URL to the public app URL.",
+		"nightmailReadyIn": "Nightmail reports receiving active, its MX is published, and the inbound webhook’s display name and URL suffix match. Test delivery to confirm the full URL and signing secret.",
+		"nightmailReadyOut": "Nightmail reports sending verified and a send key from the same workspace is configured. Test delivery separately.",
+		"nightmailSendKey": "Nightmail reports sending verified. Configure NIGHTMAIL_API_KEY on the Worker, from the same Nightmail workspace, before activating sending.",
 		"workerFallback": "the deployed Quickinbox Worker",
 		"delivery": "Delivery test not run. DNS and provider checks don’t prove delivery.",
 		"deliveryTest": "How to test delivery",
@@ -115,6 +124,9 @@
 			"resend-create": "Review creating the Resend domain",
 			"resend-enable": "Review enabling Resend capabilities",
 			"resend-verify": "Review requesting Resend verification",
+			"nightmail-create": "Review adding the domain to Nightmail",
+			"nightmail-verify": "Review requesting Nightmail verification",
+			"nightmail-receive": "Review enabling Nightmail receiving",
 			"cf-enable": "Review enabling Cloudflare Routing and its DNS",
 			"add-dns": "Review adding missing DNS records",
 			"activate-outbound": "Activate sending",
@@ -129,6 +141,9 @@
 			"resend-create": "Create this domain with only the listed capabilities. DNS, routing and billing stay unchanged. If the current plan doesn’t allow another domain, this won’t upgrade it.",
 			"resend-enable": "Enable only the listed capabilities on this existing Resend domain. Nothing is disabled; DNS and billing stay unchanged.",
 			"resend-verify": "Request an asynchronous check of this domain’s provider records. No records, provider routes or billing change.",
+			"nightmail-create": "Add this domain to the Nightmail workspace. DNS, routing and billing stay unchanged; Nightmail then lists the records to publish.",
+			"nightmail-verify": "Ask Nightmail to check this domain’s records now. No records, provider routes or billing change.",
+			"nightmail-receive": "Let Nightmail receive on the displayed host and create an address for each new recipient. No MX record changes here; mail moves only once Nightmail’s MX is published.",
 			"cf-enable": "Cloudflare will add and lock the displayed routing records in this zone and start accepting mail. The catch-all is a separate step; mail may not reach Quickinbox until that step is complete. No existing records will be replaced.",
 			"add-dns": "Add only the displayed missing records in this zone. No existing record, website, nameserver, SPF policy or DMARC policy is replaced.",
 			"activate-outbound": "Let authorized Quickinbox mailboxes send from this domain using the verified provider. It does not send a test message.",
@@ -307,33 +322,41 @@
 	"provider": {
 		"resend": "Resend",
 		"cloudflare": "Cloudflare Email",
+		"nightmail": "Nightmail",
 		"missingTitle": {
 			"resend": "Resend API key missing",
-			"cloudflare": "Cloudflare Email is not configured"
+			"cloudflare": "Cloudflare Email is not configured",
+			"nightmail": "Nightmail API key missing"
 		},
 		"missingHint": {
 			"resend": "wrangler secret put RESEND_API_KEY",
-			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com"
+			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com",
+			"nightmail": "wrangler secret put NIGHTMAIL_API_KEY"
 		},
 		"noDomainsTitle": {
 			"resend": "No domains in this Resend account",
-			"cloudflare": "No domains in CLOUDFLARE_MAIL_DOMAINS"
+			"cloudflare": "No domains in CLOUDFLARE_MAIL_DOMAINS",
+			"nightmail": "No domains in this Nightmail workspace"
 		},
 		"noDomainsBody": {
 			"resend": "Add and verify a domain at resend.com/domains, then reload this page.",
-			"cloudflare": "Onboard the domain in Cloudflare Email Service, then set CLOUDFLARE_MAIL_DOMAINS and reload."
+			"cloudflare": "Onboard the domain in Cloudflare Email Service, then set CLOUDFLARE_MAIL_DOMAINS and reload.",
+			"nightmail": "Add and verify a domain in Nightmail, then reload this page."
 		},
 		"domainPickerSubtitle": {
 			"resend": "These are the domains your Resend account can send and receive on. Pick the one you want to use — you can add more later.",
-			"cloudflare": "These are the domains listed in CLOUDFLARE_MAIL_DOMAINS. Pick the one you want to use — you can add more later."
+			"cloudflare": "These are the domains listed in CLOUDFLARE_MAIL_DOMAINS. Pick the one you want to use — you can add more later.",
+			"nightmail": "These are the domains your Nightmail workspace can send and receive on. Pick the one you want to use — you can add more later."
 		},
 		"onboardingSubtitle": {
 			"resend": "Pick the domains from your Resend account that you want in this dashboard.",
-			"cloudflare": "Pick the domains from CLOUDFLARE_MAIL_DOMAINS that you want in this dashboard."
+			"cloudflare": "Pick the domains from CLOUDFLARE_MAIL_DOMAINS that you want in this dashboard.",
+			"nightmail": "Pick the domains from your Nightmail workspace that you want in this dashboard."
 		},
 		"receivingHint": {
 			"resend": "Receiving isn't enabled on {domain} yet — you can send, but inbound mail won't arrive until you add the MX record in Resend.",
-			"cloudflare": "Receiving isn't enabled on {domain} yet — point Email Routing's catch-all at this Worker."
+			"cloudflare": "Receiving isn't enabled on {domain} yet — point Email Routing's catch-all at this Worker.",
+			"nightmail": "Receiving isn't enabled on {domain} yet — you can send, but inbound mail won't arrive until Nightmail receives on the domain and its webhook points here."
 		}
 	},
 	"mailbox": {

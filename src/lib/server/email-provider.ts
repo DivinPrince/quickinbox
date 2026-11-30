@@ -3,6 +3,12 @@ import type { OutboundMailInput, OutboundMailResult } from './send-mail';
 
 export type { EmailProviderKind };
 
+export const providerKinds = ['nightmail', 'cloudflare', 'resend'] as const satisfies readonly EmailProviderKind[];
+
+export function isProviderKind(value: unknown): value is EmailProviderKind {
+	return providerKinds.includes(value as EmailProviderKind);
+}
+
 export type ProviderDomain = {
 	id: string;
 	name: string;
@@ -43,12 +49,13 @@ export function toAvailableDomain(domain: ProviderDomain, connected: boolean): A
 	};
 }
 
-/** Outbound rows stay queued until Resend webhooks land; Cloudflare send() is already accepted. */
+/** Outbound rows stay queued until Resend webhooks land; Cloudflare and Nightmail report acceptance only. */
 export function initialOutboundStatus(kind: EmailProviderKind): MailStatus {
 	switch (kind) {
 		case 'resend':
 			return 'queued';
 		case 'cloudflare':
+		case 'nightmail':
 			return 'sent';
 		default: {
 			const _never: never = kind;
@@ -63,6 +70,8 @@ export function providerLabel(kind: EmailProviderKind): string {
 			return 'Resend';
 		case 'cloudflare':
 			return 'Cloudflare Email';
+		case 'nightmail':
+			return 'Nightmail';
 		default: {
 			const _never: never = kind;
 			return _never;

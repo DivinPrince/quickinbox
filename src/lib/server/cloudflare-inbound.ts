@@ -1,4 +1,5 @@
 import type { R2Bucket } from '@cloudflare/workers-types';
+import type { EmailProviderKind } from '$lib/types';
 import PostalMime, { type Address, type Attachment } from 'postal-mime';
 import { insertAttachmentBytes, type InboundFile } from './attachments';
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_EMAIL } from './constants';
@@ -28,7 +29,7 @@ export type CloudflareInboundEnv = PushNotificationEnv &
 	TelegramNotificationEnv & {
 		ATTACHMENTS: R2Bucket;
 		TYPESAFE_API_KEY?: string;
-		legacyCloudflare?: boolean;
+		legacyProvider?: EmailProviderKind | null;
 	};
 
 /**
@@ -40,7 +41,7 @@ export async function handleCloudflareInbound(
 	env: CloudflareInboundEnv
 ): Promise<void> {
 	const envelopeTo = parseEmailAddress(message.to);
-	const [destination] = await resolveInboundRecipients(env.DB, [envelopeTo], 'cloudflare', env.legacyCloudflare);
+	const [destination] = await resolveInboundRecipients(env.DB, [envelopeTo], 'cloudflare', env.legacyProvider);
 	if (destination?.kind !== 'owned') {
 		message.setReject('This recipient is not configured for Cloudflare on this Worker');
 		return;

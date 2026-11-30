@@ -7,17 +7,17 @@
 	import type { Domain, EmailProviderKind, MailAddress, User } from '$lib/types';
 	import type { previewLegacyDomains } from '$lib/server/domain-import';
 
-	let { domains, addresses, users, defaultProvider, legacy, worker }: {
+	let { domains, addresses, users, defaultProvider, legacyOutbound, legacy, worker }: {
 		domains: Domain[]; addresses: MailAddress[]; users: User[];
-		defaultProvider: EmailProviderKind; legacy: boolean; worker: string | null;
+		defaultProvider: EmailProviderKind; legacyOutbound: Record<string, EmailProviderKind>; legacy: boolean; worker: string | null;
 	} = $props();
-	const providers = ['cloudflare', 'resend'] as const;
+	const providers = ['nightmail', 'cloudflare', 'resend'] as const;
 	const directions = ['inbound', 'outbound'] as const;
 	let dialog = $state<HTMLDialogElement>(null!);
 	let stage = $state<'add' | 'review' | 'import' | 'cutover'>('add');
 	let hostname = $state('');
-	let inbound = $state<EmailProviderKind>('resend');
-	let outbound = $state<EmailProviderKind>('resend');
+	let inbound = $state<EmailProviderKind>('nightmail');
+	let outbound = $state<EmailProviderKind>('nightmail');
 	let split = $state(false);
 	let discovered = $state<{ view: SetupInspection; selection: { name: string; inbound: EmailProviderKind; outbound: EmailProviderKind } } | null>(null);
 	let selected = $state<string | null>(null);
@@ -142,7 +142,7 @@
 
 	function displayProvider(item: Domain, direction: Direction) {
 		return direction === 'inbound' ? item.inbound_provider ?? (item.id.toLowerCase() === item.name ? 'cloudflare' : 'resend') :
-			item.outbound_provider ?? defaultProvider;
+			item.outbound_provider ?? legacyOutbound[item.id] ?? defaultProvider;
 	}
 </script>
 
@@ -180,8 +180,8 @@
 				{#if interactive}
 					<div class="actions">
 						<a href={step.url} target="_blank" rel="noopener noreferrer" class="btn-ghost"><Icon name="external-link-line" size={14} /> {label('openProvider')}</a>
-						{#if step.provider === 'resend' && direction === 'inbound' && step.reason === 'resendWebhook'}
-							<a href="https://resend.com/webhooks" target="_blank" rel="noopener noreferrer" class="btn-ghost">{label('openWebhook')}</a>
+						{#if direction === 'inbound' && (step.reason === 'resendWebhook' || step.reason === 'nightmailWebhook')}
+							<a href={step.reason === 'resendWebhook' ? 'https://resend.com/webhooks' : 'https://nightmail.dev/docs/tags/inbound-webhooks.md'} target="_blank" rel="noopener noreferrer" class="btn-ghost">{label('openWebhook')}</a>
 						{/if}
 						{#if step.records.length && step.state !== 'done' && inspection.authority?.url}
 							<a href={inspection.authority.url} target="_blank" rel="noopener noreferrer" class="btn-ghost">{label('openDns')}</a>
@@ -249,14 +249,19 @@
 								{#each users as user (user.id)}<option value={user.id}>{user.name} — {user.email}</option>{/each}
 							</select>
 						</label>
-						<div class="actions">
-							{#each directions as direction}
-								<button class="btn-ghost" type="button" disabled={busy} onclick={() => act(async () => {
-									const next = { direction, provider: displayProvider(domain!, direction) === 'resend' ? 'cloudflare' : 'resend' } as const;
-									await inspect(domain!.id, next);
-								})}>{label(direction === 'inbound' ? 'changeReceiving' : 'changeSending')}</button>
-							{/each}
-						</div>
+						{#each directions as direction}
+							{@const active = displayProvider(domain, direction)}
+							<label><small>{label(direction === 'inbound' ? 'changeReceiving' : 'changeSending')}</small>
+								<select disabled={busy} value="" onchange={(event) => {
+									const provider = event.currentTarget.value as EmailProviderKind | '';
+									event.currentTarget.value = '';
+									if (provider) void act(() => inspect(domain!.id, { direction, provider }));
+								}}>
+									<option value="">{providerName(active)}</option>
+									{#each providers.filter((provider) => provider !== active) as provider}<option value={provider}>{providerName(provider)}</option>{/each}
+								</select>
+							</label>
+						{/each}
 					{/if}
 					{#each view.operations.filter((op) => !op.direction && !op.provider) as op (op.action)}
 						<button class="btn-ghost" type="button" disabled={busy} onclick={() => preview(domain!.id, op)}>{label(`operation.${op.action}`)}</button>
@@ -313,7 +318,7 @@
 						{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}
 					</select>
 				</label>
-				<label class="toggle"><input type="checkbox" bind:checked={split} disabled={busy} onchange={() => { outbound = inbound === 'resend' ? 'cloudflare' : 'resend'; }} /> {label('split')}</label>
+				<label class="toggle"><input type="checkbox" bind:checked={split} disabled={busy} onchange={() => { outbound = split ? providers.find((provider) => provider !== inbound)! : inbound; }} /> {label('split')}</label>
 				{#if split}<label><small>{label('sendingProvider')}</small>
 					<select bind:value={outbound} disabled={busy}>{#each providers as provider}<option value={provider}>{providerName(provider)}</option>{/each}</select>
 				</label>{/if}
@@ -335,6 +340,7 @@
 			{#if op.zone}<div><strong>{label('zone')}</strong><span>{op.zone}</span></div>{/if}
 			{#if op.resource}<div><strong>{label('resource')}</strong><span>{op.resource}</span></div>{/if}
 			{#if op.worker}<div><strong>Worker</strong><span>{op.worker}</span></div>{/if}
+			{#if op.receiving?.host}<div><strong>{label('receivingHost')}</strong><span>{op.receiving.host}</span></div>{/if}
 			{#if op.capabilities}<div><strong>{label('capabilities')}</strong>{#each Object.entries(op.capabilities) as [key, value]}<span>{label(key === 'sending' ? 'outbound' : 'inbound')}: {label(value)}</span>{/each}</div>{/if}
 			{#if op.current.length}<div><strong>{label('current')}</strong>{#each op.current as target}<span>{target}</span>{/each}</div>{/if}
 			{#if op.proposed.length}<div><strong>{label('proposed')}</strong>{#each op.proposed as target}<span>{target}</span>{/each}</div>{/if}

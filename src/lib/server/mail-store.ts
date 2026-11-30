@@ -90,7 +90,7 @@ export async function insertEmail(
 				id, user_id, direction, from_addr, from_name, to_addr, cc_addr, bcc_addr, subject,
 				body_text, body_html, message_id, in_reply_to, references_header,
 				reply_to_email_id, thread_id, thread_key,
-				domain_id, address_id, provider_id, status, status_at, is_read${input.transport ? ', transport' : ''}${delivery ? ', inbound_delivery_key' : ''}
+				domain_id, address_id, provider_id, status, status_at, is_read${input.transport ? ', transport_kind' : ''}${delivery ? ', inbound_delivery_key' : ''}
 			) ${delivery ? 'SELECT' : 'VALUES ('} ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?${input.transport ? ', ?' : ''}${delivery ? `, ? WHERE EXISTS (
 				SELECT 1 FROM domains WHERE id = ? AND routing_revision = ? AND disconnected_at IS NULL
 			) ON CONFLICT(inbound_delivery_key) DO NOTHING` : ')'}`
@@ -205,7 +205,7 @@ export async function emailExistsByProviderId(
 	recipient?: string
 ): Promise<boolean> {
 	const row = await db
-		.prepare(`SELECT id FROM emails WHERE provider_id = ? AND direction = 'inbound' AND transport IS NULL${recipient ? ' AND to_addr = ? COLLATE NOCASE' : ''}`)
+		.prepare(`SELECT id FROM emails WHERE provider_id = ? AND direction = 'inbound' AND transport IS NULL AND transport_kind IS NULL${recipient ? ' AND to_addr = ? COLLATE NOCASE' : ''}`)
 		.bind(providerId, ...(recipient ? [recipient] : []))
 		.first<{ id: string }>();
 	return Boolean(row);
@@ -221,7 +221,7 @@ export async function updateEmailStatusByProviderId(
 	await db
 		.prepare(
 			`UPDATE emails SET status = ?, status_at = datetime('now'), status_detail = ?
-			 WHERE provider_id = ? AND direction = 'outbound' AND (transport = 'resend' OR transport IS NULL)`
+			 WHERE provider_id = ? AND direction = 'outbound' AND COALESCE(transport_kind, transport, 'resend') = 'resend'`
 		)
 		.bind(status, detail ?? null, providerId)
 		.run();

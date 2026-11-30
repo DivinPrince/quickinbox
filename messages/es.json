@@ -39,6 +39,7 @@
 		"accountTarget": "Referencia de cuenta",
 		"zone": "ID de zona",
 		"resource": "Recurso",
+		"receivingHost": "Host de recepción",
 		"capabilities": "Funciones",
 		"enabled": "Activado",
 		"disabled": "Desactivado",
@@ -79,6 +80,14 @@
 		"cfSendingDns": "Revisa los registros generados en Cloudflare Email Sending. Confirma el DNS y vuelve a comprobar; el binding por sí solo no verifica el envío.",
 		"cfBinding": "Los registros de envío de Cloudflare están presentes. Configura el binding send_email EMAIL antes de activar el envío.",
 		"cfReadyOut": "El dominio está habilitado en Cloudflare Email Sending y sus registros están presentes. Prueba la entrega por separado.",
+		"nightmailManualIn": "En Nightmail, añade este dominio, elige el propio dominio como host de recepción y activa la recepción creando una dirección para cada destinatario nuevo. Publica el registro MX que muestra y configura el webhook de entrada por separado.",
+		"nightmailManualOut": "En Nightmail, añade este dominio, publica en tu host DNS los registros de envío y MAIL FROM que muestra y luego verifica el dominio.",
+		"nightmailDnsIn": "Añade solo el MX de recepción revisado en el host DNS autoritativo; Nightmail empieza a recibir en cuanto ve el registro. Si ya se usa otro servidor de correo, planifica antes un cambio por separado.",
+		"nightmailDnsOut": "Añade los registros de envío de Nightmail en tu host DNS, solicita la verificación en Nightmail y vuelve a comprobar cuando el DNS se haya propagado.",
+		"nightmailWebhook": "En Nightmail, crea un webhook de entrada para el endpoint /api/webhooks/nightmail de esta instalación con message.received para todas las direcciones. Usa la URL completa del webhook como nombre visible. Guarda su secreto de firma como NIGHTMAIL_WEBHOOK_SECRET en el Worker y define APP_URL con la URL pública de la app.",
+		"nightmailReadyIn": "Nightmail indica que la recepción está activa, su MX está publicado y coinciden el nombre visible y el sufijo de la URL del webhook. Prueba la entrega para confirmar la URL completa y el secreto de firma.",
+		"nightmailReadyOut": "Nightmail indica que el envío está verificado y hay configurada una clave de envío del mismo espacio de trabajo. Prueba la entrega por separado.",
+		"nightmailSendKey": "Nightmail indica que el envío está verificado. Configura NIGHTMAIL_API_KEY en el Worker, del mismo espacio de trabajo de Nightmail, antes de activar el envío.",
 		"workerFallback": "el Worker de Quickinbox desplegado",
 		"delivery": "Entrega sin probar. Las comprobaciones del DNS y del proveedor no confirman la entrega.",
 		"deliveryTest": "Cómo probar la entrega",
@@ -115,6 +124,9 @@
 			"resend-create": "Revisar creación del dominio en Resend",
 			"resend-enable": "Revisar activación de funciones en Resend",
 			"resend-verify": "Revisar solicitud de verificación en Resend",
+			"nightmail-create": "Revisar la creación del dominio en Nightmail",
+			"nightmail-verify": "Revisar la solicitud de verificación en Nightmail",
+			"nightmail-receive": "Revisar la activación de la recepción en Nightmail",
 			"cf-enable": "Revisar activación de Cloudflare Routing y su DNS",
 			"add-dns": "Revisar adición de registros DNS faltantes",
 			"activate-outbound": "Activar envío",
@@ -129,6 +141,9 @@
 			"resend-create": "Crea el dominio con las funciones indicadas. No cambia el DNS, las rutas ni el plan.",
 			"resend-enable": "Activa solo las funciones indicadas. No desactiva nada ni cambia el DNS o la facturación.",
 			"resend-verify": "Solicita una comprobación asíncrona de estos registros, sin cambiar registros, rutas ni facturación.",
+			"nightmail-create": "Añade este dominio al espacio de trabajo de Nightmail. El DNS, el enrutamiento y la facturación no cambian; Nightmail mostrará después los registros que hay que publicar.",
+			"nightmail-verify": "Pide a Nightmail que compruebe ahora los registros de este dominio. No cambian registros, rutas del proveedor ni facturación.",
+			"nightmail-receive": "Permite que Nightmail reciba en el host indicado y cree una dirección para cada destinatario nuevo. Aquí no cambia ningún registro MX; el correo solo se mueve cuando se publica el MX de Nightmail.",
 			"cf-enable": "Cloudflare añadirá y bloqueará los registros indicados y empezará a aceptar correo. El catch-all es un paso separado. No se sustituirá ningún registro existente.",
 			"add-dns": "Añade solo los registros faltantes indicados. No sustituye registros, sitios web, servidores de nombres ni políticas SPF o DMARC.",
 			"activate-outbound": "Permite enviar desde buzones autorizados a través del proveedor verificado. No envía un mensaje de prueba.",
@@ -307,33 +322,41 @@
 	"provider": {
 		"resend": "Resend",
 		"cloudflare": "Cloudflare Email",
+		"nightmail": "Nightmail",
 		"missingTitle": {
 			"resend": "Falta la clave API de Resend",
-			"cloudflare": "Cloudflare Email no está configurado"
+			"cloudflare": "Cloudflare Email no está configurado",
+			"nightmail": "Falta la clave API de Nightmail"
 		},
 		"missingHint": {
 			"resend": "wrangler secret put RESEND_API_KEY",
-			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com"
+			"cloudflare": "EMAIL_PROVIDER=cloudflare\nCLOUDFLARE_MAIL_DOMAINS=yourdomain.com",
+			"nightmail": "wrangler secret put NIGHTMAIL_API_KEY"
 		},
 		"noDomainsTitle": {
 			"resend": "No hay dominios en esta cuenta de Resend",
-			"cloudflare": "No hay dominios en CLOUDFLARE_MAIL_DOMAINS"
+			"cloudflare": "No hay dominios en CLOUDFLARE_MAIL_DOMAINS",
+			"nightmail": "No hay dominios en este espacio de trabajo de Nightmail"
 		},
 		"noDomainsBody": {
 			"resend": "Añade y verifica un dominio en resend.com/domains y recarga esta página.",
-			"cloudflare": "Incorpora el dominio en Cloudflare Email Service, configura CLOUDFLARE_MAIL_DOMAINS y recarga."
+			"cloudflare": "Incorpora el dominio en Cloudflare Email Service, configura CLOUDFLARE_MAIL_DOMAINS y recarga.",
+			"nightmail": "Añade y verifica un dominio en Nightmail y vuelve a cargar esta página."
 		},
 		"domainPickerSubtitle": {
 			"resend": "Estos son los dominios con los que tu cuenta de Resend puede enviar y recibir. Elige el que quieras usar; podrás añadir más después.",
-			"cloudflare": "Estos son los dominios listados en CLOUDFLARE_MAIL_DOMAINS. Elige el que quieras usar; podrás añadir más después."
+			"cloudflare": "Estos son los dominios listados en CLOUDFLARE_MAIL_DOMAINS. Elige el que quieras usar; podrás añadir más después.",
+			"nightmail": "Estos son los dominios con los que tu espacio de trabajo de Nightmail puede enviar y recibir. Elige el que quieras usar; puedes añadir más después."
 		},
 		"onboardingSubtitle": {
 			"resend": "Elige los dominios de tu cuenta de Resend que quieres en este panel.",
-			"cloudflare": "Elige los dominios de CLOUDFLARE_MAIL_DOMAINS que quieres en este panel."
+			"cloudflare": "Elige los dominios de CLOUDFLARE_MAIL_DOMAINS que quieres en este panel.",
+			"nightmail": "Elige los dominios de tu espacio de trabajo de Nightmail que quieres en este panel."
 		},
 		"receivingHint": {
 			"resend": "La recepción aún no está activada en {domain}: puedes enviar, pero el correo entrante no llegará hasta que añadas el registro MX en Resend.",
-			"cloudflare": "La recepción aún no está activada en {domain}: apunta el catch-all de Email Routing a este Worker."
+			"cloudflare": "La recepción aún no está activada en {domain}: apunta el catch-all de Email Routing a este Worker.",
+			"nightmail": "La recepción aún no está activada en {domain}: puedes enviar, pero el correo entrante no llegará hasta que Nightmail reciba en el dominio y su webhook apunte aquí."
 		}
 	},
 	"mailbox": {

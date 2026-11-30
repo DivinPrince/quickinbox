@@ -139,6 +139,7 @@ test('upgrade and repeat import preserve active legacy identities, report ambigu
 		INSERT INTO addresses (id,user_id,domain_id,address,is_default) VALUES ('legacy-address','${owner}','old.invalid','ada@old.invalid',1);
 		INSERT INTO emails (id,user_id,domain_id,address_id,direction,from_addr,to_addr,subject) VALUES ('legacy-message','${owner}','old.invalid','legacy-address','inbound','u@outside.invalid','ada@old.invalid','Existing');`);
 	sqlite.exec(readFileSync(new URL('../../../migrations/0031_managed_domains.sql', import.meta.url), 'utf8'));
+	sqlite.exec(readFileSync(new URL('../../../migrations/0032_nightmail_provider.sql', import.meta.url), 'utf8'));
 	const before = await getDomain(db, 'old.invalid');
 	assert.equal(before?.outbound_provider, null);
 	const preview = await previewLegacyDomains(env);
@@ -314,7 +315,7 @@ test('authorized sender domain chooses transport; Resend statuses do not touch C
 		const compose = { to: 'me@outside.invalid', subject: 'Test', text: 'Content' };
 		for (const from of addresses) await sendAndStore(env, outboundProviderFor(platform), admin, { ...compose, fromAddressId: from.id });
 		await assert.rejects(sendAndStore(env, outboundProviderFor(platform), { ...admin, id: other }, { ...compose, fromAddressId: addresses[0].id }), /No sending address/);
-		assert.deepEqual(sqlite.query('SELECT transport,status FROM emails ORDER BY rowid').all(), [
+		assert.deepEqual(sqlite.query('SELECT transport_kind AS transport,status FROM emails ORDER BY rowid').all(), [
 			{ transport: 'cloudflare', status: 'sent' }, { transport: 'resend', status: 'queued' }, { transport: 'resend', status: 'queued' }
 		]);
 		await updateEmailStatusByProviderId(db, 'resend-send-result', 'delivered');
@@ -347,7 +348,7 @@ test('both providers route only impacted/SMTP recipients and do not double-inser
 	await handleResendWebhook(event, env, client);
 	await handleResendWebhook(event, env, client);
 	await assert.rejects(handleResendWebhook({ ...event, data: { ...event.data, email_id: 'wrong', to: ['c@cloud.invalid'] } }, env, client), /No impacted recipient/);
-	assert.deepEqual(sqlite.query('SELECT user_id, to_addr, transport FROM emails ORDER BY rowid').all(), [
+	assert.deepEqual(sqlite.query('SELECT user_id, to_addr, transport_kind AS transport FROM emails ORDER BY rowid').all(), [
 		{ user_id: owner, to_addr: 'alias@cloud.invalid', transport: 'cloudflare' },
 		{ user_id: other, to_addr: 'c@cloud.invalid', transport: 'cloudflare' },
 		{ user_id: other, to_addr: 'r@resend.invalid', transport: 'resend' }
@@ -591,7 +592,7 @@ test('legacy inbound adoption reviews the outbound pin, rejects default drift an
 		assert.equal(review.operation.pinOutbound, 'cloudflare');
 		await applyApproval(env, domain, owner, review.id, session);
 		assert.equal((await getDomain(db, domain.id))?.outbound_provider, 'cloudflare');
-		sqlite.query('UPDATE domains SET inbound_provider = NULL, outbound_ref = ? WHERE id = ?').run('existing-outbound', domain.id);
+		sqlite.query('UPDATE domains SET inbound_provider_kind = NULL, outbound_ref = ? WHERE id = ?').run('existing-outbound', domain.id);
 		const partiallyPinned = (await getDomain(db, domain.id))!;
 		assert.equal((await previewApproval(env, partiallyPinned, owner, action)).operation.pinOutbound, undefined);
 		const switched = await previewApproval(env, partiallyPinned, owner, { action: 'switch-inbound', direction: 'inbound', provider: 'resend' });

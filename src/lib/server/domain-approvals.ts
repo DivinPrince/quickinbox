@@ -3,6 +3,7 @@ import type { EmailProviderKind } from '$lib/types';
 import { cloudflareRequest } from './cloudflare-domain-setup';
 import { currentProvider, inspectDomain } from './domain-inspection';
 import { getDomain, type ManagedDomain } from './domains';
+import { createNightmailClient } from './nightmail';
 import { createResendClient } from './resend';
 import { activeApproval, approvalClock, approvalLeaseReconciliationMs, recoverExpiredApprovals } from './domain-approval-leases';
 
@@ -15,9 +16,12 @@ export class DomainSetupError extends Error {
 }
 
 export const setupActions = [
-	'resend-create', 'resend-enable', 'resend-verify', 'cf-enable', 'add-dns',
+	'resend-create', 'resend-enable', 'resend-verify', 'nightmail-create', 'nightmail-verify', 'nightmail-receive', 'cf-enable', 'add-dns',
 	'activate-outbound', 'activate-outbound-manual', 'switch-inbound', 'switch-outbound', 'adopt-legacy', 'disconnect', 'reconnect'
 ] as const satisfies readonly SetupAction[];
+
+const runtimeConfigured = (env: App.Platform['env'], provider: EmailProviderKind) =>
+	Boolean(provider === 'resend' ? env.RESEND_API_KEY : provider === 'nightmail' ? env.NIGHTMAIL_API_KEY : env.EMAIL);
 
 export async function setupView(env: App.Platform['env'], domain: ManagedDomain, change?: { direction: Direction; provider: EmailProviderKind }): Promise<SetupInspection> {
 	const view = await inspectDomain(env, domain, change);
@@ -30,8 +34,7 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 		if (change.direction === 'inbound') view.operations = view.operations.filter((operation) => !['cf-enable', 'add-dns'].includes(operation.action));
 		const step = view[change.direction];
 		const previousProvider = currentProvider(env, domain, change.direction);
-		const manualSending = change.direction === 'outbound' && ['permission', 'manual'].includes(step.state) &&
-			(change.provider === 'resend' ? env.RESEND_API_KEY : env.EMAIL);
+		const manualSending = change.direction === 'outbound' && ['permission', 'manual'].includes(step.state) && runtimeConfigured(env, change.provider);
 		if ((previousProvider !== change.provider || change.direction === 'inbound' && !domain.inbound_provider) && (step.state === 'done' && step.reference || manualSending)) {
 			view.operations.push({ action: change.direction === 'inbound' ? 'switch-inbound' : 'switch-outbound', direction: change.direction,
 				provider: change.provider, previousProvider, ...(change.direction === 'inbound' && pinOutbound ? { pinOutbound } : {}),
@@ -47,7 +50,7 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 			view.operations.push({ action: 'activate-outbound', direction: 'outbound', provider: view.outbound.provider,
 				resource: view.outbound.reference, current: [], proposed: view.outbound.proposed, records: view.outbound.records });
 		} else if (domain.outbound_provider && !domain.outbound_active && (view.outbound.state === 'permission' || view.outbound.state === 'manual') &&
-			(domain.outbound_provider === 'resend' ? env.RESEND_API_KEY : env.EMAIL) && !view.operations.some((op) => op.action === 'resend-create' || op.action === 'resend-enable')) {
+			runtimeConfigured(env, domain.outbound_provider) && !view.operations.some((op) => ['resend-create', 'resend-enable', 'nightmail-create'].includes(op.action))) {
 			view.operations.push({ action: 'activate-outbound-manual', direction: 'outbound', provider: domain.outbound_provider,
 				...(view.outbound.reference ? { resource: view.outbound.reference } : {}), current: [], proposed: [], records: view.outbound.records });
 		}
@@ -58,8 +61,9 @@ export async function setupView(env: App.Platform['env'], domain: ManagedDomain,
 async function fingerprint(plan: ApprovalPlan, env: App.Platform['env']) {
 	const op = plan.operation;
 	const key = op.action.startsWith('resend-') ? env.RESEND_SETUP_API_KEY :
-		op.action.startsWith('cf-') || op.action === 'add-dns' ? env.CLOUDFLARE_SETUP_API_TOKEN :
-			op.provider === 'resend' ? env.RESEND_API_KEY : undefined;
+		op.action.startsWith('nightmail-') ? env.NIGHTMAIL_SETUP_API_KEY :
+			op.action.startsWith('cf-') || op.action === 'add-dns' ? env.CLOUDFLARE_SETUP_API_TOKEN :
+				op.provider === 'resend' ? env.RESEND_API_KEY : op.provider === 'nightmail' ? env.NIGHTMAIL_API_KEY : undefined;
 	const input = JSON.stringify([plan, key ?? null, env.CLOUDFLARE_SETUP_WORKER ?? null, env.CF_VERSION_METADATA?.id ?? null,
 		env.APP_URL ?? null, env.RESEND_RECEIVING_API_KEY ?? null]);
 	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
@@ -131,6 +135,7 @@ export async function applyApproval(env: App.Platform['env'], domain: ManagedDom
 		if (!checked) throw new DomainSetupError(409, 'planChanged');
 		const token = env.CLOUDFLARE_SETUP_API_TOKEN!;
 		const client = () => createResendClient(env.RESEND_SETUP_API_KEY!);
+		const nightmail = () => createNightmailClient(env.NIGHTMAIL_SETUP_API_KEY!);
 		const applied = db.prepare(`UPDATE domain_approvals SET state = 'applied' WHERE id = ? AND state = 'running'`).bind(id);
 		switch (op.action) {
 			case 'resend-create': {
@@ -147,6 +152,23 @@ export async function applyApproval(env: App.Platform['env'], domain: ManagedDom
 				dispatched = true;
 				await client().verifyDomain(op.resource!);
 				break;
+			case 'nightmail-create': {
+				dispatched = true;
+				const created = await nightmail().createDomain(current.name);
+				if (!created.operationId && (created.name?.toLowerCase() !== current.name || !created.id)) throw new Error('Nightmail returned a different domain');
+				break;
+			}
+			case 'nightmail-verify':
+				dispatched = true;
+				await nightmail().verifyDomain(op.resource!);
+				break;
+			case 'nightmail-receive': {
+				dispatched = true;
+				const api = nightmail();
+				if (op.receiving!.host) await api.chooseReceivingHost(op.resource!, op.receiving!.host);
+				if (op.receiving!.enable) await api.enableInboundDomain(op.resource!);
+				break;
+			}
 			case 'cf-enable':
 				dispatched = true;
 				await cloudflareRequest(token, `/zones/${op.zone}/email/routing/dns`, 'POST', { name: current.name });
@@ -168,8 +190,8 @@ export async function applyApproval(env: App.Platform['env'], domain: ManagedDom
 				const pinOutbound = op.pinOutbound;
 				const change = op.action === 'disconnect' ? `disconnected_at = datetime('now')` :
 					op.action === 'reconnect' ? `disconnected_at = NULL` : op.direction === 'inbound' ?
-						`inbound_provider = ?, inbound_ref = ?, receiving_enabled = 1${pinOutbound ? ', outbound_provider = ?, outbound_active = 1' : ''}` :
-						`outbound_provider = ?, outbound_ref = ?, outbound_active = 1, sending_enabled = ${op.action === 'activate-outbound' || op.verified ? 1 : 0}`;
+						`inbound_provider_kind = ?, inbound_ref = ?, receiving_enabled = 1${pinOutbound ? ', outbound_provider_kind = ?, outbound_active = 1' : ''}` :
+						`outbound_provider_kind = ?, outbound_ref = ?, outbound_active = 1, sending_enabled = ${op.action === 'activate-outbound' || op.verified ? 1 : 0}`;
 				const bindings = op.direction ? [op.provider!, op.resource ?? null] : [];
 				if (pinOutbound) bindings.push(pinOutbound);
 				const [result] = await db.batch([
