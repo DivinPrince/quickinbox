@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { judgmentsFromBatchAnswers, mailBatchPayload, TYPESAFE_MAIL_CHUNK } from './typesafe-classify';
+import {
+	judgeInboundMail,
+	judgmentsFromBatchAnswers,
+	mailBatchPayload,
+	TYPESAFE_MAIL_CHUNK
+} from './typesafe-classify';
 
 const sample = (from: string, subject: string) => ({
 	from,
@@ -43,4 +48,16 @@ test('judgmentsFromBatchAnswers maps per-slot TypeSafe answers back to emails', 
 
 test('TYPESAFE_MAIL_CHUNK is large enough that 100 emails are a handful of calls', () => {
 	assert.equal(Math.ceil(100 / TYPESAFE_MAIL_CHUNK), 4);
+});
+
+test('judgeInboundMail calls fetch without a receiver (Workers rejects a bound global fetch)', async () => {
+	const receivers: unknown[] = [];
+	// Workers throws "Illegal invocation" when fetch is called as a method of another object.
+	const workersLikeFetch = function (this: unknown) {
+		receivers.push(this);
+		throw new Error('stop after the first call');
+	} as unknown as typeof fetch;
+	await judgeInboundMail('key', sample('a@x.com', 'Hi'), workersLikeFetch);
+	assert.ok(receivers.length > 0);
+	assert.ok(receivers.every((receiver) => receiver === undefined));
 });
