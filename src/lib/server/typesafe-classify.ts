@@ -175,7 +175,9 @@ function typesafeClient(
 ): TypeSafeClient {
 	return new TypeSafeClient({
 		apiKey,
-		fetch: fetchImpl as TypeSafeClientConfig['fetch'],
+		// Wrapped: Workers throws "Illegal invocation" when the global fetch is
+		// called as a method of another object (the SDK stores it on itself).
+		fetch: ((input, init) => fetchImpl(input, init)) as TypeSafeClientConfig['fetch'],
 		timeout,
 		logLevel: 'error'
 	});
