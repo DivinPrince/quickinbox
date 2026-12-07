@@ -337,12 +337,14 @@ export async function resolveInboundRoute(
 
 	if (candidates.length === 0) return null;
 
-	const placeholders = candidates.map(() => '?').join(', ');
+	// One JSON value instead of one bound value per recipient: D1 rejects more
+	// than 100 bound values, and To/Cc/Bcc together can exceed that.
 	const { results } = await db
 		.prepare(
-			`SELECT id, user_id, domain_id, address FROM addresses WHERE address IN (${placeholders})`
+			`SELECT id, user_id, domain_id, address FROM addresses
+			 WHERE address IN (SELECT CAST(value AS TEXT) FROM json_each(?))`
 		)
-		.bind(...candidates)
+		.bind(JSON.stringify(candidates))
 		.all<{ id: string; user_id: string; domain_id: string; address: string }>();
 
 	if (results.length > 0) {

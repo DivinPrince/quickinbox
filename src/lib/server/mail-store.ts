@@ -583,16 +583,16 @@ export async function expandToThreads(
 ): Promise<string[]> {
 	if (ids.length === 0) return [];
 
-	const placeholders = ids.map(() => '?').join(', ');
 	const { results } = await db
 		.prepare(
 			`SELECT id FROM emails
 			 WHERE user_id = ?
 			 AND COALESCE(thread_id, id) IN (
-				SELECT COALESCE(thread_id, id) FROM emails WHERE user_id = ? AND id IN (${placeholders})
+				SELECT COALESCE(thread_id, id) FROM emails
+				WHERE user_id = ? AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
 			 )`
 		)
-		.bind(userId, userId, ...ids)
+		.bind(userId, userId, JSON.stringify(ids))
 		.all<{ id: string }>();
 
 	return results.map((row) => row.id);
@@ -630,13 +630,12 @@ export async function setEmailFlags(
 
 	if (assignments.length === 0) return 0;
 
-	const placeholders = ids.map(() => '?').join(', ');
 	const result = await db
 		.prepare(
 			`UPDATE emails SET ${assignments.join(', ')}
-			 WHERE user_id = ? AND id IN (${placeholders})`
+			 WHERE user_id = ? AND id IN (SELECT CAST(value AS TEXT) FROM json_each(?))`
 		)
-		.bind(...bindings, userId, ...ids)
+		.bind(...bindings, userId, JSON.stringify(ids))
 		.run();
 
 	return result.meta?.changes ?? 0;
@@ -1006,15 +1005,16 @@ export async function listThreadMessages(
 	if (results.length === 0) return [];
 
 	// Every message in the thread can carry attachments — one round trip for all.
-	const placeholders = results.map(() => '?').join(', ');
+	// The ids travel as one JSON value: D1 rejects more than 100 bound values,
+	// and a long conversation easily has more messages than that.
 	const { results: files } = await db
 		.prepare(
 			`SELECT id, email_id, filename, content_type, size_bytes, created_at
 			 FROM email_attachments
-			 WHERE email_id IN (${placeholders})
+			 WHERE email_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))
 			 ORDER BY created_at ASC`
 		)
-		.bind(...results.map((message) => message.id))
+		.bind(JSON.stringify(results.map((message) => message.id)))
 		.all<EmailAttachmentMeta>();
 
 	// The query already filters drafts out, so `status` is a delivery state or null

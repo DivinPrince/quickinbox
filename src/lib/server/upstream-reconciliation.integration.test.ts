@@ -8,7 +8,12 @@ import { insertEmail, listMailbox, listThreadMessages, saveDraft } from './mail-
 import { resolveReplyFromAddress, sendAndStore } from './outbox';
 import { resolveThreadId } from './threads';
 import { GET as getMailApi } from '../../routes/api/mail/+server';
-import { POST as replyMailApi } from '../../routes/api/mail/[id]/+server';
+import {
+	GET as getThreadApi,
+	PATCH as patchThreadApi,
+	POST as replyMailApi
+} from '../../routes/api/mail/[id]/+server';
+import { resolveInboundRoute } from './domains';
 import { handleCloudflareInbound } from './cloudflare-inbound';
 import { handleResendWebhook } from './inbound';
 import type { ResendClient } from './resend';
@@ -52,6 +57,8 @@ class SqliteStatement {
 		private readonly sql: string
 	) {}
 	bind(...args: unknown[]) {
+		// Cloudflare D1 rejects a statement with more than 100 bound values.
+		if (args.length > 100) throw new Error(`D1 bind limit exceeded: ${args.length} values`);
 		this.args = args;
 		return this;
 	}
@@ -813,5 +820,93 @@ describe('domain-scoped thread resolution', () => {
 				.thread_id,
 			forwarded
 		);
+	});
+});
+
+describe('long conversations and the D1 bind limit', () => {
+	const MESSAGES = 105;
+
+	function seedLongThread(db: SqliteD1) {
+		seedPrincipals(db);
+		const email = db.db.query(
+			`INSERT INTO emails
+			 (id,user_id,direction,from_addr,to_addr,subject,thread_id,domain_id,address_id,is_read,created_at)
+			 VALUES (?,'u','inbound','sender@outside.test','info@one.example','Long',?,'d1','a1',0,?)`
+		);
+		const attachment = db.db.query(
+			`INSERT INTO email_attachments(id,email_id,filename,content_type,size_bytes,content_base64,created_at)
+			 VALUES (?,?,?,'text/plain',1,'',?)`
+		);
+		for (let index = 0; index < MESSAGES; index += 1) {
+			const id = `long-${String(index).padStart(3, '0')}`;
+			const at = new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString();
+			email.run(id, index === 0 ? null : 'long-000', at);
+			attachment.run(`${id}-second`, id, 'second.txt', `${at.slice(0, 19)}.002Z`);
+			attachment.run(`${id}-first`, id, 'first.txt', `${at.slice(0, 19)}.001Z`);
+		}
+	}
+
+	test('returns every attachment of a thread with more than 100 messages', async () => {
+		const db = new SqliteD1();
+		seedLongThread(db);
+		const root = db.db.query("SELECT * FROM emails WHERE id='long-000'").get();
+
+		const messages = await listThreadMessages(d1(db), 'u', root as never);
+		assert.equal(messages.length, MESSAGES);
+		for (const message of messages) {
+			assert.deepEqual(
+				message.attachments.map((file) => file.filename),
+				['first.txt', 'second.txt']
+			);
+		}
+
+		const response = await getThreadApi({
+			params: { id: 'long-050' },
+			url: new URL('https://mail.example/api/mail/long-050?markRead=false'),
+			locals: { user: { id: 'u' } },
+			platform: { env: { DB: d1(db) } }
+		} as never);
+		assert.equal(response.status, 200);
+		const body = (await response.json()) as { messages: { attachments: unknown[] }[] };
+		assert.equal(body.messages.length, MESSAGES);
+		assert.equal(
+			body.messages.reduce((sum, message) => sum + message.attachments.length, 0),
+			MESSAGES * 2
+		);
+		assert.equal(
+			db.db.query('SELECT count(*) AS n FROM emails WHERE is_read=0').get<{ n: number }>()?.n,
+			MESSAGES
+		);
+	});
+
+	test('applies a flag to every message of a thread with more than 100 messages', async () => {
+		const db = new SqliteD1();
+		seedLongThread(db);
+
+		const response = await patchThreadApi({
+			params: { id: 'long-000' },
+			request: new Request('https://mail.example/api/mail/long-000', {
+				method: 'PATCH',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ isStarred: true })
+			}),
+			locals: { user: { id: 'u' } },
+			platform: { env: { DB: d1(db) } }
+		} as never);
+		assert.equal(response.status, 200);
+		assert.equal(
+			db.db.query('SELECT count(*) AS n FROM emails WHERE is_starred=1').get<{ n: number }>()?.n,
+			MESSAGES
+		);
+	});
+
+	test('routes inbound mail addressed to more than 100 recipients', async () => {
+		const db = new SqliteD1();
+		seedPrincipals(db);
+		const recipients = Array.from({ length: 120 }, (_, index) => `guest-${index}@outside.test`);
+		recipients.push('info@one.example');
+
+		const route = await resolveInboundRoute(d1(db), recipients);
+		assert.equal(route?.addressId ?? null, 'a1');
 	});
 });
