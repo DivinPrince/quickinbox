@@ -20,6 +20,11 @@ const config = {
 		},
 		serviceWorker: {
 			register: false
+		},
+		// OAuth token requests arrive form-encoded with no Origin. The same check
+		// runs in hooks.server.ts with those endpoints exempt.
+		csrf: {
+			trustedOrigins: ['*']
 		}
 	}
 };
