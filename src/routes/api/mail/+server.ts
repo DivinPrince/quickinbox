@@ -74,6 +74,8 @@ export const GET: RequestHandler = async ({ locals, platform, url }) => {
 		starredOnly: url.searchParams.get('starred') === '1',
 		attachmentsOnly: url.searchParams.get('attachments') === '1',
 		page: Number(url.searchParams.get('page')) || 1,
+		pageSize: Number(url.searchParams.get('limit')) || undefined,
+		cursor: url.searchParams.get('cursor'),
 		category,
 		labelId: url.searchParams.get('label')
 	});

@@ -434,7 +434,11 @@
 		"attachment": "{count} pièce jointe",
 		"attachmentsCount": "{count} pièces jointes",
 		"download": "Télécharger",
-		"pageTitle": "{folder} — {app}"
+		"pageTitle": "{folder} — {app}",
+		"loadingMore": "Chargement…",
+		"loadMoreFailed": "Impossible de charger plus de conversations.",
+		"retry": "Réessayer",
+		"endOfList": "C’est tout"
 	},
 	"compose": {
 		"title": "Composer — {app}",
@@ -523,7 +527,33 @@
 		"title": "Recherche",
 		"placeholder": "Rechercher un message ou y aller…",
 		"typeToSearch": "Tapez pour rechercher",
-		"noMatches": "Aucun résultat"
+		"noMatches": "Aucun résultat",
+		"searchAll": "Rechercher « {query} » dans tous les e-mails",
+		"messages": "Messages",
+		"goTo": "Aller à",
+		"recent": "Recherches récentes",
+		"clearRecent": "Effacer",
+		"tips": "Affiner la recherche",
+		"searching": "Recherche…",
+		"clear": "Effacer la recherche",
+		"edit": "Modifier la recherche",
+		"resultCount": "{count} conversation",
+		"resultCountPlural": "{count} conversations",
+		"noResults": "Aucun résultat pour « {query} »",
+		"noResultsHint": "Essayez avec moins de mots ou d’autres mots. Ajoutez in:anywhere pour inclure la corbeille et les spams.",
+		"tip": {
+			"from": "D’un expéditeur",
+			"to": "Envoyé à quelqu’un",
+			"subject": "Mots dans l’objet",
+			"attachment": "Avec pièce jointe",
+			"unread": "Non lus",
+			"starred": "Suivis",
+			"sent": "E-mails envoyés",
+			"after": "Après une date",
+			"anywhere": "Inclure la corbeille et les spams",
+			"phrase": "Expression exacte",
+			"exclude": "Exclure un mot"
+		}
 	},
 	"settings": {
 		"title": "Paramètres — {app}",

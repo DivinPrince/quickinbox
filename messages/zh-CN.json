@@ -434,7 +434,11 @@
 		"attachment": "{count} 个附件",
 		"attachmentsCount": "{count} 个附件",
 		"download": "下载",
-		"pageTitle": "{folder} — {app}"
+		"pageTitle": "{folder} — {app}",
+		"loadingMore": "正在加载…",
+		"loadMoreFailed": "无法加载更多会话。",
+		"retry": "重试",
+		"endOfList": "已经到底了"
 	},
 	"compose": {
 		"title": "撰写 — {app}",
@@ -523,7 +527,33 @@
 		"title": "搜索",
 		"placeholder": "搜索邮件或跳转…",
 		"typeToSearch": "输入以搜索",
-		"noMatches": "无匹配结果"
+		"noMatches": "无匹配结果",
+		"searchAll": "在所有邮件中搜索“{query}”",
+		"messages": "邮件",
+		"goTo": "前往",
+		"recent": "最近搜索",
+		"clearRecent": "清除",
+		"tips": "缩小范围",
+		"searching": "正在搜索…",
+		"clear": "清除搜索",
+		"edit": "修改搜索",
+		"resultCount": "{count} 个会话",
+		"resultCountPlural": "{count} 个会话",
+		"noResults": "没有找到“{query}”的结果",
+		"noResultsHint": "试试更少或不同的词。添加 in:anywhere 可包含已删除邮件和垃圾邮件。",
+		"tip": {
+			"from": "来自某发件人",
+			"to": "发送给某人",
+			"subject": "主题中的词",
+			"attachment": "有附件",
+			"unread": "未读",
+			"starred": "已加星标",
+			"sent": "已发送的邮件",
+			"after": "某日期之后",
+			"anywhere": "包含已删除邮件和垃圾邮件",
+			"phrase": "精确短语",
+			"exclude": "排除某个词"
+		}
 	},
 	"settings": {
 		"title": "设置 — {app}",

@@ -434,7 +434,11 @@
 		"attachment": "{count} archivo adjunto",
 		"attachmentsCount": "{count} archivos adjuntos",
 		"download": "Descargar",
-		"pageTitle": "{folder} — {app}"
+		"pageTitle": "{folder} — {app}",
+		"loadingMore": "Cargando más…",
+		"loadMoreFailed": "No se pudieron cargar más conversaciones.",
+		"retry": "Reintentar",
+		"endOfList": "No hay nada más"
 	},
 	"compose": {
 		"title": "Redactar — {app}",
@@ -523,7 +527,33 @@
 		"title": "Buscar",
 		"placeholder": "Buscar correo o ir a…",
 		"typeToSearch": "Escribe para buscar",
-		"noMatches": "Sin coincidencias"
+		"noMatches": "Sin coincidencias",
+		"searchAll": "Buscar «{query}» en todo el correo",
+		"messages": "Mensajes",
+		"goTo": "Ir a",
+		"recent": "Búsquedas recientes",
+		"clearRecent": "Borrar",
+		"tips": "Afinar la búsqueda",
+		"searching": "Buscando…",
+		"clear": "Borrar búsqueda",
+		"edit": "Editar búsqueda",
+		"resultCount": "{count} conversación",
+		"resultCountPlural": "{count} conversaciones",
+		"noResults": "No hay resultados para «{query}»",
+		"noResultsHint": "Prueba con menos palabras o con otras. Añade in:anywhere para incluir la papelera y el spam.",
+		"tip": {
+			"from": "De un remitente",
+			"to": "Enviado a alguien",
+			"subject": "Palabras del asunto",
+			"attachment": "Con archivo adjunto",
+			"unread": "No leídos",
+			"starred": "Destacados",
+			"sent": "Correo enviado",
+			"after": "Después de una fecha",
+			"anywhere": "Incluir papelera y spam",
+			"phrase": "Frase exacta",
+			"exclude": "Excluir una palabra"
+		}
 	},
 	"settings": {
 		"title": "Ajustes — {app}",

@@ -236,6 +236,8 @@ export type ThreadSummary = {
 	category: InboxCategory;
 	labels: ThreadLabel[];
 	created_at: string;
+	/** Search results only: the passage that matched. */
+	snippet?: string;
 };
 
 export type MailboxFilters = {
@@ -257,6 +259,8 @@ export type MailboxPage = {
 	page: number;
 	pageCount: number;
 	pageSize: number;
+	/** Pass back as `cursor` for the next page; null on the last page. */
+	nextCursor?: string | null;
 };
 
 /** A single message inside an open conversation. */

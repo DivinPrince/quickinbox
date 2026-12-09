@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/stores';
 	import { formatRelativeDate } from '$lib/utils/date';
@@ -7,7 +7,9 @@
 	import { confirmIfPermanent } from '$lib/mail/confirm';
 	import { initials, participantName } from '$lib/mail/folders';
 	import { INBOX_CATEGORIES, categoryNavKey, categoryUnread } from '$lib/mail/categories';
-	import { t } from '$lib/i18n';
+	import { applyLocalAction, feedKey, mergeRefresh, nextPageUrl } from '$lib/mail/mailbox-feed';
+	import { highlightParts, highlightTerms, parseSearchQuery } from '$lib/mail/search-query';
+	import { plural, t } from '$lib/i18n';
 	import Tooltip from '$lib/components/Tooltip.svelte';
 	import LabelChip from '$lib/components/LabelChip.svelte';
 	import type {
@@ -36,12 +38,171 @@
 	let isMac = $state(true);
 	let viewsOpen = $state(false);
 
+	// Endless list: the server renders the first page, older pages load by
+	// cursor as the user nears the bottom, one page ahead of where they are.
+	let nextCursor = $state<string | null>(null);
+	let loadingMore = $state(false);
+	let loadError = $state(false);
+	let rowsEl: HTMLDivElement | undefined = $state();
+	let sentinel: HTMLDivElement | undefined = $state();
+	let observer: IntersectionObserver | null = null;
+	let listKey = '';
+	let prefetched: { cursor: string; request: Promise<MailboxPage> } | null = null;
+
 	$effect(() => {
 		const next = mailbox.threads;
-		items = next;
-		const ids = new Set(next.map((thread) => thread.thread_id));
-		selected = untrack(() => selected).filter((id) => ids.has(id));
+		const cursor = mailbox.nextCursor ?? null;
+		const key = feedKey(view, filters);
+		untrack(() => {
+			const sameList = key === listKey;
+			listKey = key;
+			if (sameList && items.length > next.length) {
+				// A live refresh or an action: refresh the top, keep what was loaded below.
+				const merged = mergeRefresh(items, next, Boolean(cursor));
+				if (merged.length === next.length) setCursor(cursor);
+				items = merged;
+			} else {
+				items = next;
+				loadError = false;
+				setCursor(cursor);
+				// After render: scroll anchoring would otherwise hold the old position
+				// when rows from the previous list reappear.
+				if (!sameList) void tick().then(() => rowsEl?.scrollTo({ top: 0 }));
+			}
+			const ids = new Set(items.map((thread) => thread.thread_id));
+			selected = selected.filter((id) => ids.has(id));
+		});
 	});
+
+	function setCursor(cursor: string | null) {
+		if (cursor !== nextCursor) prefetched = null;
+		nextCursor = cursor;
+		// Wait a tick: the page URL (read for the category tab) can lag new data.
+		if (cursor) void tick().then(() => nextCursor === cursor && prefetch(cursor));
+	}
+
+	function requestPage(cursor: string): Promise<MailboxPage> {
+		return fetch(nextPageUrl(view, $page.url, filters, cursor)).then(async (response) => {
+			if (!response.ok) throw new Error(`HTTP ${response.status}`);
+			return (await response.json()) as MailboxPage;
+		});
+	}
+
+	function prefetch(cursor: string) {
+		if (prefetched?.cursor === cursor) return;
+		const request = requestPage(cursor);
+		request.catch(() => {
+			if (prefetched?.request === request) prefetched = null;
+		});
+		prefetched = { cursor, request };
+	}
+
+	async function loadMore() {
+		if (loadingMore || !nextCursor) return;
+		const cursor = nextCursor;
+		const key = listKey;
+		loadingMore = true;
+		loadError = false;
+		try {
+			const ahead = prefetched?.cursor === cursor ? prefetched.request : null;
+			prefetched = null;
+			const next = await (ahead ?? requestPage(cursor)).catch(() => requestPage(cursor));
+			if (key !== listKey || cursor !== nextCursor) return;
+			const have = new Set(items.map((thread) => thread.thread_id));
+			items = [...items, ...next.threads.filter((thread) => !have.has(thread.thread_id))];
+			setCursor(next.nextCursor ?? null);
+		} catch {
+			loadError = true;
+		} finally {
+			loadingMore = false;
+			// If the new rows still don't reach the bottom margin, keep going.
+			await tick();
+			if (observer && sentinel) {
+				observer.unobserve(sentinel);
+				observer.observe(sentinel);
+			}
+		}
+	}
+
+	$effect(() => {
+		if (!sentinel || !rowsEl) return;
+		const watcher = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting) && !loadError) void loadMore();
+			},
+			// Start loading well before the last row comes into view.
+			{ root: rowsEl, rootMargin: '0px 0px 1600px 0px' }
+		);
+		watcher.observe(sentinel);
+		observer = watcher;
+		return () => {
+			watcher.disconnect();
+			if (observer === watcher) observer = null;
+		};
+	});
+
+	const search = $derived(parseSearchQuery(filters.q));
+	const terms = $derived(highlightTerms(search));
+
+	// The header box is a real input: the list follows what is typed, and the
+	// query stays in the box after searching.
+	let searchText = $state('');
+	let searchInput: HTMLInputElement | undefined = $state();
+	let searchTimer = 0;
+
+	$effect(() => {
+		const q = filters.q;
+		untrack(() => {
+			// Don't overwrite what the user is in the middle of typing.
+			if (document.activeElement !== searchInput) searchText = q;
+		});
+	});
+
+	function applySearch(text: string) {
+		window.clearTimeout(searchTimer);
+		const q = text.trim();
+		if (q === filters.q) return;
+		const url = new URL($page.url);
+		if (q) url.searchParams.set('q', q);
+		else url.searchParams.delete('q');
+		url.searchParams.delete('thread');
+		url.searchParams.delete('page');
+		void goto(`${url.pathname}?${url.searchParams.toString()}`.replace(/\?$/, ''), {
+			keepFocus: true,
+			noScroll: true,
+			// Refining a search replaces history; starting or ending one adds to it.
+			replaceState: Boolean(filters.q) && Boolean(q)
+		});
+	}
+
+	function onSearchInput() {
+		window.clearTimeout(searchTimer);
+		const q = searchText.trim();
+		if (q.length === 1) return;
+		searchTimer = window.setTimeout(() => applySearch(searchText), 300);
+	}
+
+	function onSearchKey(event: KeyboardEvent) {
+		if (event.key === 'Enter') {
+			event.preventDefault();
+			applySearch(searchText);
+		} else if (event.key === 'Escape') {
+			event.preventDefault();
+			event.stopPropagation();
+			if (searchText) clearSearch();
+			else searchInput?.blur();
+		}
+	}
+
+	function openSearch() {
+		searchInput?.focus();
+		searchInput?.select();
+	}
+
+	function clearSearch() {
+		searchText = '';
+		applySearch('');
+	}
 
 	$effect(() => {
 		isMac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -49,7 +210,8 @@
 
 	const threadId = $derived($page.url.searchParams.get('thread'));
 	const counts = $derived(($page.data.counts ?? null) as MailboxCounts | null);
-	const showCategoryTabs = $derived(view === 'inbox' && !filters.labelId);
+	// A search spans every tab, so the tabs would only mislead.
+	const showCategoryTabs = $derived(view === 'inbox' && !filters.labelId && !filters.q);
 	const chip = $derived(
 		filters.unreadOnly ? 'unread' : filters.starredOnly ? 'starred' : 'all'
 	);
@@ -99,17 +261,6 @@
 		void goto(`${url.pathname}?${url.searchParams.toString()}`.replace(/\?$/, ''));
 	}
 
-	function openPalette() {
-		window.dispatchEvent(
-			new KeyboardEvent('keydown', {
-				key: 'k',
-				metaKey: isMac,
-				ctrlKey: !isMac,
-				bubbles: true
-			})
-		);
-	}
-
 	function toggleSidebar() {
 		window.dispatchEvent(new Event('zero:toggle-sidebar'));
 	}
@@ -145,6 +296,8 @@
 	async function act(action: string, ids: string[]) {
 		if (!confirmIfPermanent(action, ids.length)) return;
 		await runMailAction(action, ids);
+		// Rows past the first page are not reloaded by a refresh, so update them here.
+		items = applyLocalAction(items, action, ids, view, filters);
 		await invalidateAll();
 	}
 
@@ -171,6 +324,11 @@
 			target &&
 			(target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
 		) {
+			return;
+		}
+		if (event.key === '/' && !event.metaKey && !event.ctrlKey) {
+			event.preventDefault();
+			openSearch();
 			return;
 		}
 		const current = threadId ? items.find((thread) => thread.latest_id === threadId) : null;
@@ -217,6 +375,16 @@
 
 <svelte:window onkeydown={onListKey} onpointerdown={onDocPointer} />
 
+{#snippet marked(text: string)}
+	{#if terms.length}
+		{#each highlightParts(text, terms) as part, index (index)}
+			{#if part.hit}<mark class="z-hit">{part.text}</mark>{:else}{part.text}{/if}
+		{/each}
+	{:else}
+		{text}
+	{/if}
+{/snippet}
+
 <div class="z-mail" class:reading={Boolean(threadId)}>
 	<section class="z-panel z-list">
 		<div class="z-list-head">
@@ -226,16 +394,33 @@
 						<Icon name="PanelLeftOpen" size={16} />
 					</button>
 				</Tooltip>
-				<Tooltip text={t('common.search')} shortcut={isMac ? '⌘K' : 'Ctrl+K'} grow>
-					<button type="button" class="z-search" onclick={openPalette}>
-						<Icon name="Search" size={16} />
-						<span class="z-search-label">{t('common.search')}</span>
+				<label class="z-search" class:has-query={Boolean(searchText)}>
+					<Icon name="Search" size={16} />
+					<input
+						bind:this={searchInput}
+						bind:value={searchText}
+						class="z-search-input"
+						type="text"
+						inputmode="search"
+						enterkeyhint="search"
+						autocomplete="off"
+						spellcheck="false"
+						placeholder={t('common.search')}
+						aria-label={t('common.search')}
+						oninput={onSearchInput}
+						onkeydown={onSearchKey}
+					/>
+					{#if searchText}
+						<button type="button" class="z-search-clear" aria-label={t('search.clear')} onclick={clearSearch}>
+							<Icon name="X" size={12} />
+						</button>
+					{:else}
 						<kbd>
 							<span>{isMac ? '⌘' : 'Ctrl'}</span>
 							<span>K</span>
 						</kbd>
-					</button>
-				</Tooltip>
+					{/if}
+				</label>
 				<div class="z-views">
 					<button
 						type="button"
@@ -322,8 +507,23 @@
 			</button>
 		</div>
 
-		<div class="z-rows">
-			{#if items.length === 0}
+		{#if filters.q}
+			<div class="z-search-summary" role="status">
+				<span class="z-search-count">
+					{plural($page.data.locale, 'search.resultCount', 'search.resultCountPlural', mailbox.total)}
+				</span>
+				<button type="button" class="z-search-edit" onclick={openSearch}>{t('search.edit')}</button>
+				<button type="button" class="z-search-edit" onclick={clearSearch}>{t('search.clear')}</button>
+			</div>
+		{/if}
+
+		<div class="z-rows" bind:this={rowsEl}>
+			{#if items.length === 0 && filters.q}
+				<div class="z-empty">
+					<p class="z-empty-title">{t('search.noResults', { query: filters.q })}</p>
+					<p class="z-empty-copy">{t('search.noResultsHint')}</p>
+				</div>
+			{:else if items.length === 0}
 				<div class="z-empty">
 					<img
 						src={dark ? '/themes/zero/empty-state.svg' : '/themes/zero/empty-state-light.svg'}
@@ -410,7 +610,7 @@
 						<span class="z-row-main">
 							<span class="z-row-top">
 								<span class="z-row-name">
-									{name}
+									{@render marked(name)}
 									{#if !thread.is_read && view !== 'sent'}
 										<span class="z-unread-dot"></span>
 									{/if}
@@ -424,7 +624,7 @@
 								<span class="z-row-date">{formatRelativeDate(thread.created_at, $page.data.locale)}</span>
 							</span>
 							<span class="z-row-subject">
-								{thread.subject || t('mailbox.noSubject')}
+								{@render marked(thread.subject || t('mailbox.noSubject'))}
 								{#if thread.has_attachments}
 									<Icon name="Paper" size={12} />
 								{/if}
@@ -436,12 +636,28 @@
 									{/each}
 								</span>
 							{/if}
-							{#if thread.preview}
-								<span class="z-row-preview">{thread.preview}</span>
+							{#if thread.snippet || thread.preview}
+								<span class="z-row-preview">{@render marked(thread.snippet || thread.preview)}</span>
 							{/if}
 						</span>
 					</div>
 				{/each}
+				<div class="z-feed-foot" bind:this={sentinel} aria-live="polite">
+					{#if loadingMore}
+						{#each [0, 1, 2] as placeholder (placeholder)}
+							<div class="z-row-skeleton" aria-hidden="true">
+								<span class="z-avatar"></span>
+								<span class="z-skeleton-lines"><span></span><span></span></span>
+							</div>
+						{/each}
+						<span class="z-visually-hidden">{t('mailbox.loadingMore')}</span>
+					{:else if loadError}
+						<span>{t('mailbox.loadMoreFailed')}</span>
+						<button type="button" class="z-empty-link" onclick={() => void loadMore()}>{t('mailbox.retry')}</button>
+					{:else if !nextCursor && items.length > 10}
+						<span>{t('mailbox.endOfList')}</span>
+					{/if}
+				</div>
 			{/if}
 		</div>
 	</section>
