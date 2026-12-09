@@ -434,7 +434,11 @@
 		"attachment": "{count} attachment",
 		"attachmentsCount": "{count} attachments",
 		"download": "Download",
-		"pageTitle": "{folder} — {app}"
+		"pageTitle": "{folder} — {app}",
+		"loadingMore": "Loading more…",
+		"loadMoreFailed": "Couldn’t load more conversations.",
+		"retry": "Try again",
+		"endOfList": "That’s everything"
 	},
 	"compose": {
 		"title": "Compose — {app}",
@@ -523,7 +527,33 @@
 		"title": "Search",
 		"placeholder": "Search mail or jump to…",
 		"typeToSearch": "Type to search",
-		"noMatches": "No matches"
+		"noMatches": "No matches",
+		"searchAll": "Search all mail for “{query}”",
+		"messages": "Messages",
+		"goTo": "Go to",
+		"recent": "Recent searches",
+		"clearRecent": "Clear",
+		"tips": "Narrow it down",
+		"searching": "Searching…",
+		"clear": "Clear search",
+		"edit": "Edit search",
+		"resultCount": "{count} conversation",
+		"resultCountPlural": "{count} conversations",
+		"noResults": "No results for “{query}”",
+		"noResultsHint": "Try fewer or different words. Add in:anywhere to include Trash and Spam.",
+		"tip": {
+			"from": "From a sender",
+			"to": "Sent to someone",
+			"subject": "Words in the subject",
+			"attachment": "Has an attachment",
+			"unread": "Unread",
+			"starred": "Starred",
+			"sent": "Mail you sent",
+			"after": "After a date",
+			"anywhere": "Include Trash and Spam",
+			"phrase": "Exact phrase",
+			"exclude": "Leave out a word"
+		}
 	},
 	"settings": {
 		"title": "Settings — {app}",

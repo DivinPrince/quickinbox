@@ -6,6 +6,14 @@ import { displaySubject, normalizeSubject, resolveThreadId } from './threads';
 import { buildThreadParticipants } from './thread-participants';
 import { emptyMailboxCounts, parseInboxCategory } from '$lib/mail/categories';
 import { labelsForEmails } from './labels';
+import {
+	highlightTerms,
+	isEmptySearch,
+	parseSearchQuery,
+	searchSnippet,
+	type SearchQuery,
+	type SearchTerm
+} from '$lib/mail/search-query';
 import type {
 	ClassificationSource,
 	DeliveryStatus,
@@ -277,13 +285,19 @@ export type MailboxQuery = {
 	domainId?: string | null;
 	/** Restrict to one registered address, for users with several mailboxes. */
 	addressId?: string | null;
-	/** Free text matched against participants, subject and body. */
+	/**
+	 * Search, in the syntax of `parseSearchQuery`. Searching the inbox looks
+	 * through all mail except Trash and Spam (`in:` narrows it), because an
+	 * inbox-only search misses archived and sent conversations.
+	 */
 	q?: string | null;
 	unreadOnly?: boolean;
 	starredOnly?: boolean;
 	attachmentsOnly?: boolean;
 	page?: number;
 	pageSize?: number;
+	/** `nextCursor` from the previous page; takes precedence over `page`. */
+	cursor?: string | null;
 	/** Inbox tab. Null means every category (used for unscoped search). */
 	category?: InboxCategory | null;
 	/** Custom label; ignores inbox category and includes archived mail. */
@@ -311,10 +325,70 @@ type ThreadMessageRow = {
 	created_at: string;
 };
 
+function likePattern(value: string): string {
+	return `%${value.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`;
+}
+
+const LIKE = "LIKE ? ESCAPE '\\'";
+/** HTML-only messages have no text part; search their markup rather than nothing. */
+const BODY = "(CASE WHEN COALESCE(e.body_text, '') = '' THEN COALESCE(e.body_html, '') ELSE e.body_text END)";
+const ATTACHMENT_NAMED = `EXISTS (SELECT 1 FROM email_attachments a WHERE a.email_id = e.id AND a.filename ${LIKE})`;
+
+/** One SQL condition per search term; every term must match (AND). */
+function searchFilters(search: SearchQuery): { filters: string[]; bindings: unknown[] } {
+	const filters: string[] = [];
+	const bindings: unknown[] = [];
+
+	// Each condition holds exactly one `?`, bound to the term's LIKE pattern.
+	const add = (terms: SearchTerm[], conditions: string[]) => {
+		for (const term of terms) {
+			const any = `(${conditions.join(' OR ')})`;
+			filters.push(term.negate ? `NOT ${any}` : any);
+			for (const _ of conditions) bindings.push(likePattern(term.value));
+		}
+	};
+	const like = (...fields: string[]) => fields.map((field) => `${field} ${LIKE}`);
+
+	add(search.terms, [
+		...like('e.subject', 'e.from_addr', "COALESCE(e.from_name, '')", 'e.to_addr', "COALESCE(e.cc_addr, '')", BODY),
+		ATTACHMENT_NAMED
+	]);
+	add(search.from, like('e.from_addr', "COALESCE(e.from_name, '')"));
+	add(search.to, like('e.to_addr', "COALESCE(e.cc_addr, '')", "COALESCE(e.bcc_addr, '')"));
+	add(search.subject, like('e.subject'));
+	add(search.filename, [ATTACHMENT_NAMED]);
+
+	if (search.hasAttachment !== null) {
+		const exists = 'EXISTS (SELECT 1 FROM email_attachments a WHERE a.email_id = e.id)';
+		filters.push(search.hasAttachment ? exists : `NOT ${exists}`);
+	}
+	if (search.unread !== null) filters.push(search.unread ? 'e.is_read = 0' : 'e.is_read = 1');
+	if (search.starred !== null) filters.push(search.starred ? 'e.is_starred = 1' : 'e.is_starred = 0');
+	if (search.after) {
+		filters.push('datetime(e.created_at) >= datetime(?)');
+		bindings.push(search.after);
+	}
+	if (search.before) {
+		filters.push('datetime(e.created_at) < datetime(?)');
+		bindings.push(search.before);
+	}
+
+	return { filters, bindings };
+}
+
+/** Which mailbox a query actually lists, once `in:` and search scope apply. */
+function effectiveView(query: MailboxQuery, search: SearchQuery): MailboxView | 'anywhere' | 'everything' {
+	if (query.labelId || isEmptySearch(search)) return query.view;
+	if (search.folder) return search.folder;
+	return query.view === 'inbox' ? 'everything' : query.view;
+}
+
 /** Builds the WHERE clause and bindings shared by the count and the page query. */
 function buildScope(userId: string, query: MailboxQuery): { where: string; bindings: unknown[] } {
 	const filters = ['e.user_id = ?'];
 	const bindings: unknown[] = [userId];
+	const search = parseSearchQuery(query.q);
+	const scope = effectiveView(query, search);
 
 	if (query.labelId) {
 		filters.push(
@@ -322,9 +396,11 @@ function buildScope(userId: string, query: MailboxQuery): { where: string; bindi
 			 AND EXISTS (SELECT 1 FROM email_labels el WHERE el.email_id = e.id AND el.label_id = ?)`
 		);
 		bindings.push(query.labelId);
-	} else {
-		filters.push(viewFilter(query.view));
-		if (query.view === 'inbox' && query.category) {
+	} else if (scope === 'everything') {
+		filters.push("e.deleted_at IS NULL AND e.spam_at IS NULL AND (e.status IS NULL OR e.status <> 'draft')");
+	} else if (scope !== 'anywhere') {
+		filters.push(viewFilter(scope));
+		if (scope === 'inbox' && query.category) {
 			filters.push('e.category = ?');
 			bindings.push(query.category);
 		}
@@ -340,15 +416,9 @@ function buildScope(userId: string, query: MailboxQuery): { where: string; bindi
 		bindings.push(query.addressId);
 	}
 
-	const term = query.q?.trim();
-	if (term) {
-		filters.push(
-			`(e.subject LIKE ? ESCAPE '\\' OR e.from_addr LIKE ? ESCAPE '\\'
-			  OR e.to_addr LIKE ? ESCAPE '\\' OR e.body_text LIKE ? ESCAPE '\\')`
-		);
-		const like = `%${term.replaceAll('\\', '\\\\').replaceAll('%', '\\%').replaceAll('_', '\\_')}%`;
-		bindings.push(like, like, like, like);
-	}
+	const searched = searchFilters(search);
+	filters.push(...searched.filters);
+	bindings.push(...searched.bindings);
 
 	if (query.unreadOnly) filters.push('e.is_read = 0');
 	if (query.starredOnly) filters.push('e.is_starred = 1');
@@ -369,8 +439,12 @@ export async function listMailbox(
 	query: MailboxQuery
 ): Promise<MailboxPage> {
 	const { where, bindings } = buildScope(userId, query);
-	const pageSize = query.pageSize ?? MAILBOX_PAGE_SIZE;
-	const display = displayFilter(query.view, 'm');
+	const pageSize = Math.min(Math.max(1, query.pageSize ?? MAILBOX_PAGE_SIZE), 100);
+	const search = parseSearchQuery(query.q);
+	const scope = effectiveView(query, search);
+	// Searching Trash or Drafts has to render those messages too.
+	const display = displayFilter(scope === 'trash' || scope === 'drafts' ? scope : query.view, 'm');
+	const cursor = decodeMailboxCursor(query.cursor);
 
 	const totalRow = await db
 		.prepare(
@@ -383,30 +457,46 @@ export async function listMailbox(
 
 	const total = totalRow?.count ?? 0;
 	const pageCount = Math.max(1, Math.ceil(total / pageSize));
-	const page = Math.min(Math.max(1, query.page ?? 1), pageCount);
+	const page = cursor ? 1 : Math.min(Math.max(1, query.page ?? 1), pageCount);
 
 	if (total === 0) {
-		return { threads: [], total, page, pageCount, pageSize };
+		return { threads: [], total, page, pageCount, pageSize, nextCursor: null };
 	}
 
-	const { results: rows } = await db
+	// Keyset paging: newest activity first, thread id breaks ties, and the
+	// cursor resumes strictly after the last row so new mail never shifts it.
+	const { results: fetched } = await db
 		.prepare(
-			`SELECT t.thread_id, MAX(datetime(m.created_at)) AS last_at
-			 FROM (
-				SELECT DISTINCT COALESCE(e.thread_id, e.id) AS thread_id FROM emails e WHERE ${where}
-			 ) t
-			 JOIN emails m
-			   ON m.user_id = ? AND COALESCE(m.thread_id, m.id) = t.thread_id AND ${display}
-			 GROUP BY t.thread_id
-			 ORDER BY last_at DESC
+			`SELECT thread_id, last_at FROM (
+				SELECT t.thread_id, MAX(datetime(m.created_at)) AS last_at
+				FROM (
+					SELECT DISTINCT COALESCE(e.thread_id, e.id) AS thread_id FROM emails e WHERE ${where}
+				) t
+				JOIN emails m
+				  ON m.user_id = ? AND COALESCE(m.thread_id, m.id) = t.thread_id AND ${display}
+				GROUP BY t.thread_id
+			 )
+			 ${cursor ? 'WHERE last_at < ? OR (last_at = ? AND thread_id < ?)' : ''}
+			 ORDER BY last_at DESC, thread_id DESC
 			 LIMIT ? OFFSET ?`
 		)
-		.bind(...bindings, userId, pageSize, (page - 1) * pageSize)
+		.bind(
+			...bindings,
+			userId,
+			...(cursor ? [cursor.at, cursor.at, cursor.id] : []),
+			pageSize + 1,
+			cursor ? 0 : (page - 1) * pageSize
+		)
 		.all<{ thread_id: string; last_at: string }>();
+
+	const rows = fetched.slice(0, pageSize);
+	const lastRow = rows[rows.length - 1];
+	const nextCursor =
+		fetched.length > pageSize && lastRow ? encodeMailboxCursor(lastRow.last_at, lastRow.thread_id) : null;
 
 	const threadIds = rows.map((row) => row.thread_id);
 	if (threadIds.length === 0) {
-		return { threads: [], total, page, pageCount, pageSize };
+		return { threads: [], total, page, pageCount, pageSize, nextCursor: null };
 	}
 
 	const placeholders = threadIds.map(() => '?').join(', ');
@@ -435,12 +525,41 @@ export async function listMailbox(
 		messages.map((message) => message.id)
 	);
 
+	const terms = highlightTerms(search);
 	const threads = threadIds
 		.map((threadId) => byThread.get(threadId))
 		.filter((group): group is ThreadMessageRow[] => Boolean(group?.length))
-		.map((group) => toThreadSummary(group, labelsByEmail));
+		.map((group) => {
+			const summary = toThreadSummary(group, labelsByEmail);
+			if (terms.length === 0) return summary;
+			// Show the passage that matched, from the newest message that has one.
+			for (const message of [...group].reverse()) {
+				const snippet = searchSnippet(stripQuotedText(message.body_head ?? ''), terms);
+				if (snippet) return { ...summary, snippet };
+			}
+			return summary;
+		});
 
-	return { threads, total, page, pageCount, pageSize };
+	return { threads, total, page, pageCount, pageSize, nextCursor };
+}
+
+/** Opaque to clients: `last_at` (SQLite datetime) and thread id. */
+function encodeMailboxCursor(at: string, threadId: string): string {
+	return btoa(JSON.stringify([at, threadId])).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+function decodeMailboxCursor(value: string | null | undefined): { at: string; id: string } | null {
+	if (!value) return null;
+	try {
+		const padded = value.replaceAll('-', '+').replaceAll('_', '/');
+		const [at, id] = JSON.parse(atob(padded + '='.repeat((4 - (padded.length % 4)) % 4))) as unknown[];
+		if (typeof at !== 'string' || typeof id !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(at)) {
+			return null;
+		}
+		return { at, id };
+	} catch {
+		return null;
+	}
 }
 
 /** `messages` is the whole conversation, oldest first. */

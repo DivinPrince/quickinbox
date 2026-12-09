@@ -18,6 +18,7 @@
 	let collapsed = $state(false);
 	let mobileOpen = $state(false);
 	let paletteOpen = $state(false);
+	let paletteQuery = $state('');
 	let shortcutsOpen = $state(false);
 	let chord = $state('');
 
@@ -163,10 +164,17 @@
 		openCompose();
 	}
 
+	function onSearchEvent(event: Event) {
+		paletteQuery = (event as CustomEvent<{ q?: string }>).detail?.q ?? '';
+		paletteOpen = true;
+	}
+
 	$effect(() => {
 		window.addEventListener('zero:toggle-sidebar', onToggleSidebar);
 		window.addEventListener('zero:compose', onComposeEvent);
+		window.addEventListener('zero:search', onSearchEvent);
 		return () => {
+			window.removeEventListener('zero:search', onSearchEvent);
 			window.removeEventListener('zero:toggle-sidebar', onToggleSidebar);
 			window.removeEventListener('zero:compose', onComposeEvent);
 		};
@@ -183,6 +191,7 @@
 
 		if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
 			event.preventDefault();
+			paletteQuery = '';
 			paletteOpen = !paletteOpen;
 			return;
 		}
@@ -398,7 +407,7 @@
 {/if}
 
 {#if paletteOpen}
-	<CommandPalette onClose={() => (paletteOpen = false)} />
+	<CommandPalette initialQuery={paletteQuery} onClose={() => (paletteOpen = false)} />
 {/if}
 
 {#if shortcutsOpen}
