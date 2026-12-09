@@ -198,7 +198,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
 						.enum(categories)
 						.optional()
 						.describe('Inbox tab when view is inbox. Omit to list every tab.'),
-					q: z.string().optional().describe('Search participants, subject, and body.'),
+					q: z.string().optional().describe('Search: every word must match (any order) across sender, recipients, subject, body and attachment names. Supports "exact phrase", -exclude, from:, to:, subject:, filename:, has:attachment, is:unread|read|starred, in:inbox|sent|archive|drafts|starred|trash|spam|anywhere, after:YYYY-MM-DD, before:YYYY-MM-DD. Searching the inbox covers all mail except Trash and Spam.'),
 					page: z.number().int().positive().optional(),
 					unread: z.boolean().optional().describe('Only conversations with unread messages.'),
 					starred: z.boolean().optional(),
@@ -229,7 +229,7 @@ export function createMcpServer(ctx: McpContext): McpServer {
 				description: `Search conversations by participants, subject, or body text. ${UNTRUSTED_CONTENT}`,
 				annotations: { readOnlyHint: true },
 				inputSchema: {
-					q: z.string().describe('Search text.'),
+					q: z.string().describe('Search: every word must match (any order) across sender, recipients, subject, body and attachment names. Supports "exact phrase", -exclude, from:, to:, subject:, filename:, has:attachment, is:unread|read|starred, in:inbox|sent|archive|drafts|starred|trash|spam|anywhere, after:YYYY-MM-DD, before:YYYY-MM-DD. Searching the inbox covers all mail except Trash and Spam.'),
 					view: z.enum(views).optional().describe('Mailbox to search. Defaults to inbox.'),
 					category: z.enum(categories).optional().describe('Inbox tab when view is inbox.'),
 					page: z.number().int().positive().optional()

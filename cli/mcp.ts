@@ -192,7 +192,7 @@ export async function startMcpServer(): Promise<void> {
 			inputSchema: {
 				view: z.enum(views).optional().describe('Mailbox to list. Defaults to inbox.'),
 				category: z.enum(categories).optional().describe('Inbox tab when view is inbox.'),
-				q: z.string().optional().describe('Search participants, subject, and body.'),
+				q: z.string().optional().describe('Search: every word must match (any order) across sender, recipients, subject, body and attachment names. Supports "exact phrase", -exclude, from:, to:, subject:, filename:, has:attachment, is:unread|read|starred, in:inbox|sent|archive|drafts|starred|trash|spam|anywhere, after:YYYY-MM-DD, before:YYYY-MM-DD. Searching the inbox covers all mail except Trash and Spam.'),
 				page: z.number().int().positive().optional().describe('Page number, applied per account.'),
 				unread: z.boolean().optional(),
 				domain: z.string().optional().describe('Connected domain id to filter by (within one account).'),
@@ -246,7 +246,7 @@ export async function startMcpServer(): Promise<void> {
 					: 'Search mailbox conversations by participants, subject, or body.') + ` ${UNTRUSTED_CONTENT}`,
 			annotations: { readOnlyHint: true },
 			inputSchema: {
-				q: z.string().describe('Search text.'),
+				q: z.string().describe('Search: every word must match (any order) across sender, recipients, subject, body and attachment names. Supports "exact phrase", -exclude, from:, to:, subject:, filename:, has:attachment, is:unread|read|starred, in:inbox|sent|archive|drafts|starred|trash|spam|anywhere, after:YYYY-MM-DD, before:YYYY-MM-DD. Searching the inbox covers all mail except Trash and Spam.'),
 				view: z.enum(views).optional(),
 				category: z.enum(categories).optional(),
 				page: z.number().int().positive().optional().describe('Page number, applied per account.'),
