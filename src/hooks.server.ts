@@ -2,6 +2,7 @@ import { redirect, type Handle } from '@sveltejs/kit';
 import { authorizeApiRequest, canAccessDuringFirstLogin } from '$lib/server/api-access';
 import { getUserByApiToken, readBearerToken } from '$lib/server/api-tokens';
 import { getUserByOAuthToken } from '$lib/server/oauth';
+import { crossSiteFormResponse, isCrossSiteFormSubmission } from '$lib/server/csrf';
 import {
 	countUsers,
 	getAuthenticatedSession,
@@ -99,6 +100,9 @@ function render(
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
+	if (isCrossSiteFormSubmission(event.request, event.url)) {
+		return crossSiteFormResponse(event.request);
+	}
 	const db = event.platform?.env.DB;
 	const { pathname } = event.url;
 	const forwardedProtocol = event.request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
