@@ -435,11 +435,12 @@ takes precedence:
   [TrustedRouter](https://trustedrouter.com?utm_source=quickinbox), sub2api, your
   own gateway — give the base URL ending in `/v1`) or Anthropic.
 
-For a router, the model is an id from its own list. OpenRouter's base URL is
-`https://openrouter.ai/api/v1` ([models](https://openrouter.ai/models)) and
-TrustedRouter's is `https://api.trustedrouter.com/v1`
-([models](https://api.trustedrouter.com/v1/models)); both take ids like
-`anthropic/claude-sonnet-5.5`, `openai/gpt-6-luna` or `deepseek/deepseek-v4-flash`.
+Under **OpenAI-compatible**, OpenRouter and TrustedRouter each have a button that
+fills in the base URL. The model field then suggests every text model on that
+router's live list ([OpenRouter](https://openrouter.ai/models),
+[TrustedRouter](https://api.trustedrouter.com/v1/models?output_modalities=text)),
+with ids like `anthropic/claude-sonnet-5.5` or `deepseek/deepseek-v4-flash`. Your
+browser reads the list, without your key, and any other id can be typed.
 
 Saved keys are encrypted with the `ENCRYPTION_KEY` secret. `bun run setup`
 generates one; otherwise set it once:

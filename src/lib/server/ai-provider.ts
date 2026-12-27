@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import type { D1Database } from '@cloudflare/workers-types';
+import { aiServerFor } from '../ai-servers';
 import { configuredEncryptionKey, openSecret, sealSecret } from './secret-box';
 
 /**
@@ -354,7 +355,8 @@ async function openAiCompatibleText(
 			redirect: 'manual',
 			headers: {
 				Authorization: `Bearer ${provider.apiKey}`,
-				'Content-Type': 'application/json'
+				'Content-Type': 'application/json',
+				...aiServerFor(provider.baseUrl)?.headers
 			},
 			// No token cap: servers disagree on max_tokens vs max_completion_tokens,
 			// and a reply is short on its own.
