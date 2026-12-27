@@ -431,8 +431,15 @@ takes precedence:
   Workers AI (runs on this Cloudflare account through the `AI` binding, no key,
   billed to the account), or a shared OpenAI-compatible or Anthropic key.
 - **Bring your own key** — anyone can add one under **Settings → AI drafting**:
-  any OpenAI-compatible server (OpenAI, OpenRouter, sub2api, your own gateway —
-  give the base URL ending in `/v1`) or Anthropic.
+  any OpenAI-compatible server (OpenAI, OpenRouter,
+  [TrustedRouter](https://trustedrouter.com?utm_source=quickinbox), sub2api, your
+  own gateway — give the base URL ending in `/v1`) or Anthropic.
+
+For a router, the model is an id from its own list. OpenRouter's base URL is
+`https://openrouter.ai/api/v1` ([models](https://openrouter.ai/models)) and
+TrustedRouter's is `https://api.trustedrouter.com/v1`
+([models](https://api.trustedrouter.com/v1/models)); both take ids like
+`anthropic/claude-sonnet-5.5`, `openai/gpt-6-luna` or `deepseek/deepseek-v4-flash`.
 
 Saved keys are encrypted with the `ENCRYPTION_KEY` secret. `bun run setup`
 generates one; otherwise set it once:

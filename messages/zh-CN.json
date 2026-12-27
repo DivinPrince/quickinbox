@@ -830,7 +830,7 @@
 		"kindOpenai": "OpenAI 兼容",
 		"kindAnthropic": "Anthropic",
 		"workersAiHint": "通过 Workers AI 绑定在此 Cloudflare 账号上运行，无需密钥。",
-		"openaiHint": "任何支持 OpenAI Chat Completions API 的服务——OpenAI、OpenRouter、sub2api 或你自己的网关。请填写以 /v1 结尾的基础 URL。",
+		"openaiHint": "任何支持 OpenAI Chat Completions API 的服务——OpenAI、OpenRouter、TrustedRouter、sub2api 或你自己的网关。请填写以 /v1 结尾的基础 URL。",
 		"anthropicHint": "使用 api.anthropic.com 时请留空基础 URL。使用代理时，请填写其不含 /v1 的 URL。",
 		"baseUrl": "基础 URL",
 		"baseUrlOptional": "https://api.anthropic.com（可选）",

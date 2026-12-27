@@ -830,7 +830,7 @@
 		"kindOpenai": "Compatible con OpenAI",
 		"kindAnthropic": "Anthropic",
 		"workersAiHint": "Se ejecuta en esta cuenta de Cloudflare mediante el binding de Workers AI. No necesita clave.",
-		"openaiHint": "Cualquier servidor compatible con la API Chat Completions de OpenAI: OpenAI, OpenRouter, sub2api o tu propia pasarela. Usa la URL base que termina en /v1.",
+		"openaiHint": "Cualquier servidor compatible con la API Chat Completions de OpenAI: OpenAI, OpenRouter, TrustedRouter, sub2api o tu propia pasarela. Usa la URL base que termina en /v1.",
 		"anthropicHint": "Deja la URL base vacía para api.anthropic.com. Para un proxy, usa su URL sin /v1.",
 		"baseUrl": "URL base",
 		"baseUrlOptional": "https://api.anthropic.com (opcional)",
