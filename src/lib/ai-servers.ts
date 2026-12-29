@@ -37,6 +37,12 @@ export function aiServerFor(baseUrl: string | null): AiServer | null {
 	return AI_SERVERS.find((server) => server.baseUrl === root) ?? null;
 }
 
+/** Whether a saved key may stay, by the server's rule: only for the same address, slashes at the end aside. */
+export function sameBaseUrl(entered: string | null, saved: string | null): boolean {
+	const plain = (url: string | null) => (url ?? '').trim().replace(/\/+$/, '');
+	return plain(entered) === plain(saved);
+}
+
 /** Every model id the server lists today. No key is sent, and no referrer. */
 export async function listAiServerModels(
 	server: AiServer,

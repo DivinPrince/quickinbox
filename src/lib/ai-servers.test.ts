@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { AI_SERVERS, aiServerFor, listAiServerModels } from './ai-servers';
+import { AI_SERVERS, aiServerFor, listAiServerModels, sameBaseUrl } from './ai-servers';
 
 const trustedRouter = AI_SERVERS.find((server) => server.name === 'TrustedRouter')!;
 
@@ -18,6 +18,17 @@ describe('aiServerFor', () => {
 		assert.equal(aiServerFor(''), null);
 		assert.equal(aiServerFor('https://api.openai.com/v1'), null);
 		assert.equal(aiServerFor('https://api.trustedrouter.com.example.net/v1'), null);
+	});
+});
+
+describe('sameBaseUrl', () => {
+	test('keeps a saved key for its own address only', () => {
+		const [openRouter] = AI_SERVERS;
+		assert.equal(sameBaseUrl(openRouter.baseUrl, openRouter.baseUrl), true);
+		assert.equal(sameBaseUrl(` ${openRouter.baseUrl}/ `, openRouter.baseUrl), true);
+		assert.equal(sameBaseUrl('', null), true);
+		assert.equal(sameBaseUrl(trustedRouter.baseUrl, openRouter.baseUrl), false);
+		assert.equal(sameBaseUrl(trustedRouter.baseUrl, null), false);
 	});
 });
 

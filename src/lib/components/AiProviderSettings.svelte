@@ -1,7 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
-	import { AI_SERVERS, aiServerFor, listAiServerModels, type AiServer } from '$lib/ai-servers';
+	import {
+		AI_SERVERS,
+		aiServerFor,
+		listAiServerModels,
+		sameBaseUrl,
+		type AiServer
+	} from '$lib/ai-servers';
 	import Icon from '$lib/components/Icon.svelte';
 	import { t } from '$lib/i18n';
 
@@ -57,7 +63,9 @@
 	const server = $derived(kind === 'openai' ? aiServerFor(baseUrl) : null);
 	const models = $derived(server ? (modelLists[server.name] ?? []) : []);
 	const savedKeyHint = $derived(
-		settings?.provider?.kind === kind ? settings.provider.key_hint : null
+		settings?.provider?.kind === kind && sameBaseUrl(baseUrl, settings.provider.base_url)
+			? settings.provider.key_hint
+			: null
 	);
 
 	function kindLabel(value: Kind): string {
