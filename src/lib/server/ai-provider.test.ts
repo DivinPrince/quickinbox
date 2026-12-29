@@ -171,6 +171,27 @@ describe('generateText', () => {
 		assert.deepEqual(body.messages[0], { role: 'system', content: 'Be brief.' });
 	});
 
+	test('names the app to TrustedRouter and to no other server', async () => {
+		const titles: Record<string, string | null> = {};
+		const fetcher = (async (url: string, init: RequestInit) => {
+			titles[url] = new Headers(init.headers).get('x-title');
+			return Response.json({ choices: [{ message: { content: 'OK' } }] });
+		}) as unknown as typeof fetch;
+		for (const baseUrl of ['https://api.trustedrouter.com/v1', 'https://openrouter.ai/api/v1']) {
+			await generateText(
+				env,
+				{ source: 'user', kind: 'openai', baseUrl, model: 'deepseek/deepseek-v4-flash', apiKey: 'sk' },
+				request,
+				fetcher
+			);
+		}
+
+		assert.deepEqual(titles, {
+			'https://api.trustedrouter.com/v1/chat/completions': 'Quickinbox',
+			'https://openrouter.ai/api/v1/chat/completions': null
+		});
+	});
+
 	test('surfaces the error an OpenAI-compatible server returns', async () => {
 		const fetcher = (async () =>
 			Response.json({ error: { message: 'model not found' } }, { status: 404 })) as unknown as typeof fetch;

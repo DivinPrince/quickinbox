@@ -431,8 +431,16 @@ takes precedence:
   Workers AI (runs on this Cloudflare account through the `AI` binding, no key,
   billed to the account), or a shared OpenAI-compatible or Anthropic key.
 - **Bring your own key** — anyone can add one under **Settings → AI drafting**:
-  any OpenAI-compatible server (OpenAI, OpenRouter, sub2api, your own gateway —
-  give the base URL ending in `/v1`) or Anthropic.
+  any OpenAI-compatible server (OpenAI, OpenRouter,
+  [TrustedRouter](https://trustedrouter.com?utm_source=quickinbox), sub2api, your
+  own gateway — give the base URL ending in `/v1`) or Anthropic.
+
+Under **OpenAI-compatible**, OpenRouter and TrustedRouter each have a button that
+fills in the base URL. The model field then suggests every text model on that
+router's live list ([OpenRouter](https://openrouter.ai/models),
+[TrustedRouter](https://api.trustedrouter.com/v1/models?output_modalities=text)),
+with ids like `anthropic/claude-sonnet-5.5` or `deepseek/deepseek-v4-flash`. Your
+browser reads the list, without your key, and any other id can be typed.
 
 Saved keys are encrypted with the `ENCRYPTION_KEY` secret. `bun run setup`
 generates one; otherwise set it once:

@@ -1,6 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
+	import {
+		AI_SERVERS,
+		aiServerFor,
+		listAiServerModels,
+		sameBaseUrl,
+		type AiServer
+	} from '$lib/ai-servers';
 	import Icon from '$lib/components/Icon.svelte';
 	import { t } from '$lib/i18n';
 
@@ -42,6 +49,10 @@
 	let instructionsError = $state('');
 	let instructions = $state('');
 	let savingInstructions = $state(false);
+	/** Each router's list, kept once it has loaded. */
+	let modelLists = $state<Record<string, string[]>>({});
+	let modelsFailed = $state<string | null>(null);
+	const modelRequests = new Set<string>();
 
 	const kinds = $derived<Kind[]>(
 		scope === 'instance' && settings?.workersAiAvailable
@@ -49,8 +60,12 @@
 			: ['openai', 'anthropic']
 	);
 	const needsKey = $derived(kind !== 'workers_ai');
+	const server = $derived(kind === 'openai' ? aiServerFor(baseUrl) : null);
+	const models = $derived(server ? (modelLists[server.name] ?? []) : []);
 	const savedKeyHint = $derived(
-		settings?.provider?.kind === kind ? settings.provider.key_hint : null
+		settings?.provider?.kind === kind && sameBaseUrl(baseUrl, settings.provider.base_url)
+			? settings.provider.key_hint
+			: null
 	);
 
 	function kindLabel(value: Kind): string {
@@ -109,6 +124,33 @@
 		baseUrl = saved?.base_url ?? '';
 		model = saved?.model ?? '';
 		apiKey = '';
+	}
+
+	/** Fill in a router's address. The old server's model and key don't belong to it. */
+	function chooseServer(next: AiServer) {
+		if (server !== next) {
+			const saved = settings?.provider;
+			const back = saved?.kind === 'openai' && aiServerFor(saved.base_url) === next ? saved : null;
+			baseUrl = back?.base_url ?? next.baseUrl;
+			model = back?.model ?? '';
+			apiKey = '';
+		}
+		void loadModels();
+	}
+
+	async function loadModels(): Promise<void> {
+		const target = server;
+		if (!target || modelLists[target.name] || modelRequests.has(target.name)) return;
+		modelRequests.add(target.name);
+		modelsFailed = null;
+		try {
+			modelLists[target.name] = await listAiServerModels(target);
+		} catch {
+			// The field still takes any id; focusing it again retries.
+			modelsFailed = target.name;
+		} finally {
+			modelRequests.delete(target.name);
+		}
 	}
 
 	async function load(): Promise<void> {
@@ -256,6 +298,22 @@
 				{/if}
 			</p>
 
+			{#if kind === 'openai'}
+				<div class="kinds" role="group" aria-label={t('ai.routers')}>
+					{#each AI_SERVERS as option (option.name)}
+						<button
+							type="button"
+							class="kind"
+							class:selected={server === option}
+							aria-pressed={server === option}
+							onclick={() => chooseServer(option)}
+						>
+							{option.name}
+						</button>
+					{/each}
+				</div>
+			{/if}
+
 			{#if kind !== 'workers_ai'}
 				<label class="field">
 					<span>{t('ai.baseUrl')}</span>
@@ -277,10 +335,22 @@
 					type="text"
 					bind:value={model}
 					required={kind === 'openai'}
-					placeholder={MODEL_PLACEHOLDERS[kind]}
+					placeholder={server ? 'deepseek/deepseek-v4-flash' : MODEL_PLACEHOLDERS[kind]}
+					list={models.length > 0 ? `ai-models-${scope}` : undefined}
+					onfocus={() => void loadModels()}
 					autocomplete="off"
 				/>
 			</label>
+			{#if server && models.length > 0}
+				<datalist id="ai-models-{scope}">
+					{#each models as id (id)}<option value={id}></option>{/each}
+				</datalist>
+				<p class="field-hint">
+					{t('ai.modelsListed', { count: models.length, server: server.name })}
+				</p>
+			{:else if server && modelsFailed === server.name}
+				<p class="field-hint warn">{t('ai.modelsFailed', { server: server.name })}</p>
+			{/if}
 
 			{#if needsKey}
 				<label class="field">
@@ -399,6 +469,7 @@
 		padding: 0.375rem 0.75rem;
 		border: 1px solid var(--color-line);
 		border-radius: 999px;
+		font: inherit;
 		font-size: 0.8125rem;
 		cursor: pointer;
 	}
