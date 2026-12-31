@@ -14,7 +14,7 @@ no servers to maintain.
 - **Attachments** — inbound files land in R2, outbound files upload from the composer
 - **Safe HTML** — received HTML renders in a sandboxed iframe
 - **Multiple domains and users** — per-user addresses, admin catch-all, unrouted-mail view; the combined inbox tags each conversation with the address it arrived on and can filter by it
-- **Delivery status** — delivered / bounced / complained tracking
+- **Delivery status** — track accepted sends, plus delivered / bounced / complained events with Resend
 - **REST API, CLI, and MCP server** — send and read mail from scripts, the terminal, or AI agents
 - **Hosted MCP with OAuth** — paste `https://your-instance/mcp` into Claude, Cursor, or ChatGPT and approve access in the browser; disconnect apps from Settings
 - **Inbox tabs** — optional TypeSafe classification into Primary, Social, Promotions, Updates, Forums, plus a spam mailbox
@@ -48,28 +48,35 @@ You need:
 
 1. A domain you control
 2. A [Cloudflare](https://dash.cloudflare.com) account
-3. Either a [Resend](https://resend.com) account, **or** the domain on Cloudflare DNS plus a Workers paid plan
+3. A [Nightmail](https://nightmail.dev) account (the default), a [Resend](https://resend.com) account, or a domain on Cloudflare DNS with a Workers paid plan
 
 ## Updating an existing install
 
-If you already deployed from this repo, pulling updates only changes the product name in the UI and docs. It does **not** rename your Worker, D1 database, or R2 bucket — leave those as they are (often `quickmail` / `quickmail-attachments`). Existing `qm_live_` API keys keep working, and `quickmail` remains a CLI alias.
+Follow the [upgrade steps](#updating-an-existing-installation) before deploying. Keep your existing Worker, D1 database, and R2 bucket names (often `quickmail` / `quickmail-attachments`). Existing `qm_live_` API keys keep working, and `quickmail` remains a CLI alias.
 
 ## Choosing a mail provider
 
-One provider is active per deploy, selected by `EMAIL_PROVIDER` (`resend` is
-the default, `cloudflare` is the alternative). Do not point the same domain's
-apex MX at both.
+Use **Admin → Domains** to choose receiving and sending per hostname. Nightmail
+is the default for new domains. You can use one provider for both directions or
+split them (for example, Cloudflare receiving and Nightmail sending). D1 stores
+those choices. New domains do not need an environment list, code change, or
+redeploy once the required runtime credentials and bindings are in place. Point
+a hostname's inbound MX at only one provider.
 
-|                 | [Resend](https://resend.com)             | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) |
-| --------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
-| Outbound        | Resend API                               | Workers `env.EMAIL.send()`                                                    |
-| Inbound         | Webhook → `/api/webhooks/resend`         | Worker `email()` handler                                                      |
-| DNS             | Any DNS host                             | **Cloudflare DNS required**                                                   |
-| Cost            | Resend free tier + Cloudflare            | Requires a **Workers paid** plan                                              |
-| Delivery events | `delivered`, `bounced`, `complained`, …  | Accepted send is stored as `sent`                                             |
+`quickinbox domains list` remains available. Domain connection and disconnection
+now require an admin browser session; do them in **Admin → Domains**.
 
-Pick Resend if your DNS lives elsewhere or you already use it. Pick Cloudflare
-Email if the zone is already on Cloudflare and you want everything on one account.
+|                 | [Nightmail](https://nightmail.dev)                   | [Resend](https://resend.com)            | [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) |
+| --------------- | ---------------------------------------------------- | -------------------------------------- | ---------------------------------------------------------------------------- |
+| Outbound        | Nightmail API                                        | Resend API                             | Workers `env.EMAIL.send()`                                                   |
+| Inbound         | Webhook → `/api/webhooks/nightmail`                   | Webhook → `/api/webhooks/resend`        | Worker `email()` handler                                                     |
+| DNS             | Any DNS host                                         | Any DNS host                           | **Cloudflare DNS required**                                                  |
+| Cost            | Free tier (5,000 sent and 20,000 received per month) + Cloudflare | Resend free tier + Cloudflare | Requires a **Workers paid** plan                                             |
+| Delivery events | Accepted send is stored as `sent`; see Nightmail logs for outcomes | `delivered`, `bounced`, `complained`, … | Accepted send is stored as `sent`                                      |
+
+Pick Nightmail for a new setup on any DNS host. Use Resend if you already use it
+or want delivery events in Quickinbox. Use Cloudflare Email if the zone is on
+Cloudflare DNS and you want everything on one account.
 
 ## Manual setup
 
@@ -102,32 +109,76 @@ bun run db:migrate:remote
 To serve from your own hostname, uncomment the `routes` block in
 `wrangler.jsonc` — the zone must be on the same Cloudflare account.
 
-Then follow **exactly one** provider track below.
+Follow the provider tracks you need. Configure credentials and bindings on the
+Worker, then add and recheck domains in Admin. If a hostname already has mail,
+leave its MX and routing rules alone until you have a separate cutover plan.
 
-### Track A — Resend
+### Track A — Nightmail
 
-1. **Verify the domain** in Resend (**Domains → Add Domain**) and add every
-   record they show, including the apex `MX` — without it, mail never arrives.
-   Enable **sending and receiving** on the domain.
-
-2. **Set the API key** (create it with full access — send + domains + receiving):
+1. **For sending**, add your domain in Nightmail, publish the sending records it
+   shows, and verify the domain. Create an API key with Send and Read access for
+   your domain, then set `NIGHTMAIL_API_KEY`.
 
    ```bash
-   bunx wrangler secret put RESEND_API_KEY
+   bunx wrangler secret put NIGHTMAIL_API_KEY
    ```
 
-3. **Deploy, then create the webhook** (the URL must be public):
+2. **For receiving**, set `NIGHTMAIL_API_KEY` to a workspace key with Read access
+   to inbound messages, attachments, and inboxes for the domain. In Nightmail,
+   choose the hostname you're adding to Quickinbox as
+   the receiving host itself. Enable receiving with the catch-all set to create
+   addresses, and publish the Nightmail MX for that hostname when you're ready.
+   Leave any existing MX in place until you've planned the cutover.
+
+3. **Deploy, then create an [inbound webhook](https://nightmail.dev/docs/tags/inbound-webhooks.md)**
+   at `https://<your-worker-url>/api/webhooks/nightmail` and use the full URL as
+   its display name so Quickinbox can distinguish it from other webhooks. Subscribe to
+   `message.received` for all addresses and leave retry attempts at their default.
+   Quickinbox saves the email before processing attachments. It gives transient
+   attachment failures up to three processing attempts, then keeps the body and
+   any attachments it could store. Sending alone doesn't need a webhook.
+   Save the signing secret shown when you create it, and set `APP_URL` to the
+   Worker's public URL so Admin can check the webhook during setup.
+
+   ```bash
+   bunx wrangler secret put NIGHTMAIL_WEBHOOK_SECRET
+   bun run deploy
+   ```
+
+### Track B — Resend
+
+1. **For sending**, add and verify the domain in Resend (**Domains → Add Domain**),
+   enable **Sending**, and publish the sending records Resend shows (DKIM and SPF).
+   You don't need to enable Receiving or replace your existing inbound MX.
+   Set `RESEND_API_KEY`; a sending-only key works for delivery.
+
+2. **For receiving**, enable **Receiving** on the domain and publish the
+   receiving MX records when you're ready to route mail to Resend. This doesn't
+   require Sending. Set `RESEND_RECEIVING_API_KEY` with access to the Received
+   Emails API, or reuse a full-access `RESEND_API_KEY` if you also send with Resend.
+   Setup automation can use a separate, optional grant.
+
+   ```bash
+   bunx wrangler secret put RESEND_RECEIVING_API_KEY
+   ```
+
+3. **Deploy, then create the webhook** for receiving, for sending status
+   updates, or for both (the URL must be public):
 
    ```bash
    bun run deploy
    ```
 
    In [Resend → Webhooks](https://resend.com/webhooks) add a webhook pointing to
-   `https://<your-worker-url>/api/webhooks/resend` with the events
-   `email.received`, `email.sent`, `email.delivered`, `email.bounced`,
-   `email.complained`, `email.delivery_delayed`, `email.failed`.
+   `https://<your-worker-url>/api/webhooks/resend`. Subscribe to `email.received`
+   for receiving. For sending status updates, subscribe to `email.sent`,
+   `email.delivered`, `email.bounced`, `email.complained`,
+   `email.delivery_delayed`, and `email.failed`. Sending itself doesn't require
+   a webhook.
 
-4. **Save the signing secret** (shown once) and redeploy:
+4. **Save the signing secret** (shown once) and set `APP_URL` to the app's
+   public URL so Admin can check the exact webhook endpoint. Deploy your binding
+   and configuration changes before adding domains:
 
    ```bash
    bunx wrangler secret put RESEND_WEBHOOK_SECRET
@@ -138,33 +189,35 @@ While testing, a DMARC record on `_dmarc` is recommended:
 `v=DMARC1; p=none; rua=mailto:you@yourdomain.com; pct=100; adkim=s; aspf=s`
 (tighten to `p=quarantine` later).
 
-### Track B — Cloudflare Email Service
+### Track C — Cloudflare Email Service
 
 The zone must use **Cloudflare DNS**.
 
-1. **Onboard the domain** for both
+1. **For sending**, onboard the domain in
    [Email Sending](https://dash.cloudflare.com/?to=/:account/email-service/sending)
-   and [Email Routing](https://dash.cloudflare.com/?to=/:account/email-service/routing)
-   in the dashboard, or with Wrangler 4.123+:
+   or with Wrangler 4.123+, and keep the Worker `send_email` binding named
+   `EMAIL`. Sending doesn't require Email Routing.
 
    ```bash
    bunx wrangler email sending enable yourdomain.com
+   ```
+
+2. **For receiving**, enable
+   [Email Routing](https://dash.cloudflare.com/?to=/:account/email-service/routing)
+   when you're ready to route inbound mail to Cloudflare. This doesn't require
+   Email Sending onboarding or the `EMAIL` binding.
+
+   ```bash
    bunx wrangler email routing enable yourdomain.com
    ```
 
-2. **Route inbound mail to the Worker.** In the Email Routing dashboard, enable
-   **Catch-all** with the action **Send to a Worker** → this app. The catch-all
-   is what lets users create arbitrary addresses in Settings. (This step is
-   dashboard-only — the CLI can't set a Worker as the catch-all action.)
+   In the Email Routing dashboard, enable **Catch-all** with the action
+   **Send to a Worker** → this app. The catch-all is what lets users create
+   arbitrary addresses in Settings. The CLI can't set a Worker as the catch-all
+   action.
 
-3. **Configure the Worker** in `wrangler.jsonc` and deploy:
-
-   ```jsonc
-   "vars": {
-     "EMAIL_PROVIDER": "cloudflare",
-     "CLOUDFLARE_MAIL_DOMAINS": "yourdomain.com" // comma-separate multiple domains
-   }
-   ```
+3. **Deploy the Worker.** For guided receiving setup, `CLOUDFLARE_SETUP_WORKER`
+   can name the deployed Worker; it doesn't create a routing rule.
 
    ```bash
    bun run deploy
@@ -176,11 +229,118 @@ Inbound mail only works on a **deployed** Worker (or `bun run preview`) —
 ## First run
 
 1. Open the deployed URL.
-2. Visit `/setup` — pick a domain and create the admin account (name,
-   address, password). That address is both the inbox and the login.
-3. Later users claim addresses through `/onboarding`.
+2. Visit `/setup` and choose **Create an admin first and add domains later**.
+   The sign-in address can be separate from your Quickinbox mailbox. If the
+   original provider picker finds an already provisioned domain, you can still
+   use it to create the admin and mailbox together.
+3. In **Admin → Domains**, add the hostname, check each direction, and save it.
+   Follow the provider steps and recheck; new sending routes require activation
+   after verification or your explicit manual confirmation. Claim your own
+   address from the account header or `/onboarding`.
 
 Send yourself a message from another account — it should land within seconds.
+
+### Optional setup API grants
+
+Provider and DNS inspection is read-only. Each available write has its own
+preview and short-lived approval tied to the browser admin, hostname, exact
+account/resource, and displayed changes. Quickinbox rechecks the provider and
+DNS before applying it. If a request times out, recheck before starting another
+approval: the provider might already have applied it.
+
+- **Nightmail:** `NIGHTMAIL_SETUP_API_KEY` is a separate, revocable key in the
+  same workspace as the runtime key; Quickinbox checks the workspace with
+  `/v1/me`. The setup key allows Quickinbox to create and verify the sending
+  domain, select the receiving host, and enable receiving with the catch-all
+  set to create addresses. If an enabled domain already uses a different
+  catch-all policy, change it in Nightmail so you can review the impact first.
+  Quickinbox doesn't force activation or write MX records. Create the inbound
+  webhook and save its signing secret manually. Keep the setup key while you
+  need automated inbound inspection, which requires the workspace's Receiving
+  rules write permission even to read the current state.
+  Nightmail only exposes the final four characters of the URL, so Quickinbox
+  checks the display name and suffix but can't confirm the actual URL or the
+  signing secret. Test delivery before relying on it.
+- **Resend:** `RESEND_SETUP_API_KEY` is a separate, revocable full-access grant;
+  `RESEND_SETUP_ACCOUNT_KEY_ID` is an API key ID visible in that team's key
+  list, not a secret. Quickinbox checks team membership through the documented
+  List API Keys endpoint (Resend doesn't expose a team identity endpoint here).
+  The grant permits domain creation, enabling capabilities, and requesting
+  verification. Quickinbox can find an enabled `email.received` webhook at
+  `APP_URL/api/webhooks/resend`; configure new webhooks and their signing
+  secrets in the dashboard. The signing secret itself isn't verifiable by a
+  list call. Remove the setup grant when finished.
+- **Cloudflare:** use `CLOUDFLARE_SETUP_ACCOUNT_ID` and
+  `CLOUDFLARE_SETUP_WORKER` for the deployment's account and Worker script name.
+  `CLOUDFLARE_SETUP_API_TOKEN` is an account-owned API token. Reads need the
+  relevant Zone, DNS, Routing and Workers Scripts read permissions. Writes
+  also require `CLOUDFLARE_SETUP_POLICY_TOKEN`, a separate account token with
+  **Account API Tokens Read** so Quickinbox can check the operation token's
+  policy. Grant the operation permissions only on the exact zone: **Zone
+  Settings Write** and **DNS Write** for enabling Email Routing (which adds
+  and locks its mail records), and **DNS Write** for a separately reviewed
+  missing CNAME at a dedicated mail subdomain. Manual DNS handles TXT and MX
+  records because the API cannot make those conditional on an empty record set.
+  The zone's public nameservers must match the zone in that account. For
+  routing checks, the target must be an `email`-capable Worker in that
+  account and the runtime `CF_VERSION_METADATA` must match its version. The
+  catch-all write has no conditional update in the documented API, so set it
+  in the dashboard to avoid replacing a concurrently changed rule. Subdomain
+  routing onboarding, Cloudflare Sending onboarding and MX replacement also
+  stay manual; the sending-onboarding request can make DNS changes without
+  a preflight for the exact record set. Quickinbox reads existing sending and
+  DNS records independently.
+- You can complete setup without write grants using the dashboard links and
+  provider-issued records. If a record cannot be fetched, use the provider's
+  DNS Records screen; do not substitute a guessed value. No action purchases
+  a plan, replaces an existing policy, or changes websites or nameservers.
+
+### Updating an existing installation
+
+Back up D1, then apply any pending migrations, including `0031_managed_domains.sql`
+and `0032_nightmail_provider.sql`, before starting the new Worker. The migrations
+preserve domain IDs, mailbox ownership, mail, and status. Migration `0032` also
+copies any provider choices written by the preceding Worker between migration
+and deployment. Keep your existing runtime bindings and credentials.
+
+Pinned domains stay on their saved providers. With `EMAIL_PROVIDER` unset, new
+domains preselect Nightmail while unpinned legacy domains keep the original
+Resend behavior. Keep an explicit `EMAIL_PROVIDER=cloudflare` or
+`EMAIL_PROVIDER=resend` if you set it for your installation. To switch a live
+domain, go to **Admin → Domains**, use **Change receiving provider** or
+**Change sending provider**, and review that direction's setup before activating
+it. Don't change an existing MX until you're ready to cut over receiving.
+
+In **Admin → Domains → Review legacy domains**, import unambiguous mappings.
+Cloudflare-mode deployments could receive through either of the original
+providers regardless of a row's ID, so connected domains stay on that
+compatibility path until you check the current inbound provider and approve
+pinning it. Unconnected names from a Cloudflare legacy list can be added as
+pending, not verified. Disconnect is reversible and keeps mailboxes and an
+explicit tombstone, so old discovery cannot silently reconnect the name.
+
+After deployment, check an existing mailbox in both directions first. Then use
+two test domains you control: one with a single provider and one split. Recheck
+independently, confirm sending and inbound from an external test mailbox, and
+verify that copying the other domain or retrying a webhook doesn't deliver to
+the wrong mailbox. Provider verification does not prove delivery. Recheck a
+conflicting test domain without approving a change and confirm the existing MX
+is unchanged.
+
+For rollback, keep the additive migration and restore the preceding Worker and
+its original bindings/config only if you haven't switched live routes. The
+preceding Worker reads the old provider columns and won't see new or changed
+routes saved after `0032`. Workers from before `0031` also ignore managed
+directions and disconnects. If any provider or DNS changes were approved, record and
+reconcile those at the provider before rolling back runtime routing; reverting
+the code or D1 does not undo external changes. Keep the previous provider able
+to retain and replay inbound mail through a separate cutover window.
+
+If an existing installation forwards into Resend's assigned `*.resend.app`
+host instead of using direct custom-domain recipients, configure the exact
+`RESEND_FORWARDING_HOST` before upgrading. Do not share the relay address
+publicly. Quickinbox consults Resend's forwarding metadata only for deliveries
+to the configured relay, not for direct deliveries or arbitrary `To`/`Cc` headers.
 
 ### Several accounts in one browser
 
@@ -504,12 +664,12 @@ migrations/          D1 schema, applied in order
 | --- | --- |
 | `wrangler email sending enable` → 404 | Wrangler too old — upgrade to 4.123+ |
 | Mail never arrives (Resend) | `dig MX yourdomain.com` must point at Resend; enable receiving on the domain |
-| Mail never arrives (Cloudflare) | Apex MX must be Cloudflare Routing, catch-all must target this Worker, `EMAIL_PROVIDER=cloudflare`, Worker must be deployed |
+| Mail never arrives (Cloudflare) | The hostname's MX must be Cloudflare Routing, its rules must target this deployed Worker, and the domain must be set to receive through Cloudflare in Admin |
 | Webhook 401 | `RESEND_WEBHOOK_SECRET` mismatch — secrets are shown once; recreate the webhook |
 | Webhook 500 | `bunx wrangler tail` |
 | Attachments missing | R2 bucket must exist and match `bucket_name` in `wrangler.jsonc` |
 | `database_id` errors on deploy | Paste the id from `wrangler d1 create` into `wrangler.jsonc` |
-| Setup shows no Cloudflare domains | Set `CLOUDFLARE_MAIL_DOMAINS` and `EMAIL_PROVIDER=cloudflare`, restart the dev server |
+| Setup shows no domains | Create the admin first, then add the hostname in Admin → Domains; no environment list is needed |
 
 ## License
 

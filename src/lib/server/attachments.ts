@@ -83,14 +83,46 @@ export async function insertAttachmentBytes(
 		bytes: Uint8Array;
 		disposition?: AttachmentDisposition | null;
 		contentId?: string | null;
-	}
+	},
+	attachmentId?: string
 ): Promise<void> {
+	const staged = await stageAttachmentBytes(db, bucket, emailId, input, false, attachmentId);
+	try {
+		await staged.insert.run();
+	} catch (error) {
+		if (isD1ConstraintError(error)) await bucket.delete(staged.storageKey).catch(() => {});
+		throw error;
+	}
+}
+
+export function isD1ConstraintError(error: unknown) {
+	const cause = error instanceof Error && error.cause instanceof Error ? error.cause : error;
+	return cause instanceof Error && (/\bSQLITE_CONSTRAINT(?:\b|_)/.test(cause.message) ||
+		('code' in cause && String(cause.code).startsWith('SQLITE_CONSTRAINT')));
+}
+
+export type InboundFile = {
+	filename: string;
+	type: string;
+	bytes: Uint8Array;
+	disposition?: AttachmentDisposition | null;
+	contentId?: string | null;
+};
+
+export async function stageAttachmentBytes(
+	db: D1Database,
+	bucket: R2Bucket,
+	emailId: string,
+	input: InboundFile,
+	onlyIfEmailInserted = true,
+	attachmentId?: string
+) {
 	if (input.bytes.byteLength > MAX_ATTACHMENT_BYTES) {
 		const limitMb = MAX_ATTACHMENT_BYTES / (1024 * 1024);
 		throw new Error(`"${input.filename}" exceeds ${limitMb}MB limit`);
 	}
 
-	const id = crypto.randomUUID();
+	const id = attachmentId ?? crypto.randomUUID();
 	const storageKey = buildStorageKey(emailId, id, input.filename);
 
 	await bucket.put(storageKey, input.bytes, {
@@ -98,12 +130,11 @@ export async function insertAttachmentBytes(
 		customMetadata: { filename: input.filename }
 	});
 
-	await db
-		.prepare(
+	const insert = db.prepare(
 			`INSERT INTO email_attachments (
 				id, email_id, filename, content_type, size_bytes, content_base64, storage_key,
 				content_disposition, content_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+				) ${onlyIfEmailInserted ? 'SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM emails WHERE id = ?)' : 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'}${attachmentId ? ' ON CONFLICT(id) DO NOTHING' : ''}`
 		)
 		.bind(
 			id,
@@ -114,9 +145,10 @@ export async function insertAttachmentBytes(
 			'',
 			storageKey,
 			normalizeDisposition(input.disposition),
-			normalizeContentId(input.contentId)
-		)
-		.run();
+			normalizeContentId(input.contentId),
+			...(onlyIfEmailInserted ? [emailId] : [])
+		);
+	return { insert, storageKey };
 }
 
 /**

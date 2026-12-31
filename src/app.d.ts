@@ -13,12 +13,26 @@ declare global {
 				ATTACHMENTS: R2Bucket;
 				ASSETS: Fetcher;
 				EMAIL: CloudflareSendEmailBinding;
-				/** `resend` (default) or `cloudflare`. */
+				/** `nightmail` (default), `cloudflare` or `resend`. */
 				EMAIL_PROVIDER?: string;
+				/** Nightmail API key — `wrangler secret put NIGHTMAIL_API_KEY`. */
+				NIGHTMAIL_API_KEY?: string;
+				/** Signing secret from the Nightmail inbound webhook (whsec_…). */
+				NIGHTMAIL_WEBHOOK_SECRET?: string;
+				NIGHTMAIL_SETUP_API_KEY?: string;
 				/** Comma-separated domains when EMAIL_PROVIDER=cloudflare. */
 				CLOUDFLARE_MAIL_DOMAINS?: string;
 				/** Resend API key — `wrangler secret put RESEND_API_KEY`. */
 				RESEND_API_KEY: string;
+				RESEND_RECEIVING_API_KEY?: string;
+				RESEND_FORWARDING_HOST?: string;
+				RESEND_SETUP_API_KEY?: string;
+				RESEND_SETUP_ACCOUNT_KEY_ID?: string;
+				CLOUDFLARE_SETUP_API_TOKEN?: string;
+				CLOUDFLARE_SETUP_POLICY_TOKEN?: string;
+				CLOUDFLARE_SETUP_ACCOUNT_ID?: string;
+				CLOUDFLARE_SETUP_WORKER?: string;
+				CF_VERSION_METADATA?: { id: string };
 				/** Signing secret from the Resend webhook (whsec_…). */
 				RESEND_WEBHOOK_SECRET: string;
 				/** Web Push application server public key. */

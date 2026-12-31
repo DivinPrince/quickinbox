@@ -23,7 +23,7 @@ import {
 import { IDEMPOTENCY_KEY_PATTERN, keyAlreadySent, SendAttemptError } from './send-attempts';
 import { SendPolicyError, type ApiSendPolicy } from './send-policy';
 import { buildReferences, displaySubject } from './threads';
-import type { EmailProvider } from './email-provider';
+import type { OutboundProvider } from './outbox';
 import type { OAuthScope } from './oauth';
 import { rememberSenders, listLabels, setThreadLabels } from './labels';
 import { isInboxCategory, INBOX_CATEGORIES } from '$lib/mail/categories';
@@ -44,7 +44,7 @@ export const MCP_SERVER_INFO = { name: 'quickinbox', version: '1.2.0' } as const
 export type McpContext = {
 	db: D1Database;
 	bucket: R2Bucket | undefined;
-	provider: () => EmailProvider;
+	provider: () => OutboundProvider;
 	user: User;
 	scopes: readonly string[];
 	/** Where the request landed — used to build absolute links in results. */

@@ -17,6 +17,7 @@
 	import { APP_NAME } from '$lib/constants';
 	import { formatDeviceActivity } from '$lib/device-activity';
 	import { intlLocale, t } from '$lib/i18n';
+	import { parseTimestamp } from '$lib/utils/timestamp';
 	import { clientBrand, clientInitials } from '$lib/oauth-brand';
 	import type { ApiTokenSummary, ConnectedApp, Domain, MailAddress, MailLabel } from '$lib/types';
 	import type { SettingsSection } from '$lib/settings-section';
@@ -327,11 +328,13 @@
 	}
 
 	function formatDate(value: string): string {
-		return new Date(value).toLocaleDateString(intlLocale($page.data.locale), {
-			month: 'short',
-			day: 'numeric',
-			year: 'numeric'
-		});
+		return (
+			parseTimestamp(value)?.toLocaleDateString(intlLocale($page.data.locale), {
+				month: 'short',
+				day: 'numeric',
+				year: 'numeric'
+			}) ?? ''
+		);
 	}
 
 	$effect(() => {

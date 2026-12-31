@@ -3,8 +3,8 @@
  * so it works on Workers without the Node SDK.
  *
  * Resend signs every webhook with `svix-id`, `svix-timestamp` and
- * `svix-signature`. The signed content is `${id}.${timestamp}.${rawBody}` and
- * the secret is base64 after the `whsec_` prefix.
+ * `svix-signature`; Nightmail uses the `webhook-*` names. The signed content
+ * is `${id}.${timestamp}.${rawBody}` and the secret is base64 after `whsec_`.
  *
  * Docs: https://resend.com/docs/dashboard/webhooks/verify-webhooks-requests
  */
@@ -28,7 +28,7 @@ export async function verifyWebhookSignature(
 	secret: string
 ): Promise<WebhookVerifyResult> {
 	if (!secret) {
-		return { ok: false, reason: 'RESEND_WEBHOOK_SECRET is not configured' };
+		return { ok: false, reason: 'Webhook secret is not configured' };
 	}
 
 	const id = readHeader(headers, 'id');

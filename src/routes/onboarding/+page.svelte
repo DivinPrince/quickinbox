@@ -1,24 +1,13 @@
 <script lang="ts">
 	import Icon from '$lib/components/Icon.svelte';
 	import WizardShell from '$lib/components/WizardShell.svelte';
-	import DomainPicker from '$lib/components/DomainPicker.svelte';
 	import AddressField from '$lib/components/AddressField.svelte';
-	import {
-		missingProviderTitle,
-		noDomainsBody,
-		noDomainsTitle,
-		onboardingSubtitle,
-		providerName
-	} from '$lib/provider-copy';
 	import { APP_NAME } from '$lib/constants';
-	import { plural, t } from '$lib/i18n';
-	import { page } from '$app/stores';
+	import { t } from '$lib/i18n';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 
-	let selected = $state<string[]>([]);
-	let connecting = $state(false);
 	let creating = $state(false);
 	let error = $state('');
 
@@ -34,37 +23,8 @@
 
 	// Step 1 only appears for an admin who hasn't connected anything yet.
 	const needsDomain = $derived(data.domains.length === 0);
-	const connectable = $derived(data.available.filter((domain) => !domain.connected));
 	const cleanLocal = $derived(localPart.trim().toLowerCase().replace(/@.*$/, ''));
 	const activeDomain = $derived(data.domains.find((domain) => domain.id === addressDomainId));
-
-	async function connectDomains() {
-		if (selected.length === 0) {
-			error = t('onboarding.pickAtLeastOne');
-			return;
-		}
-
-		connecting = true;
-		error = '';
-
-		try {
-			const res = await fetch('/api/domains', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ domainIds: selected })
-			});
-			const body = await res.json();
-			if (!res.ok) {
-				error = body.error ?? t('onboarding.couldNotConnect');
-				return;
-			}
-			window.location.reload();
-		} catch {
-			error = t('common.networkError');
-		} finally {
-			connecting = false;
-		}
-	}
 
 	async function claimAddress(event: SubmitEvent) {
 		event.preventDefault();
@@ -97,12 +57,7 @@
 
 <WizardShell
 	title={needsDomain ? t('onboarding.connectDomain') : t('onboarding.claimAddress')}
-	subtitle={needsDomain
-		? onboardingSubtitle(data.providerKind)
-		: t('onboarding.chooseAddress')}
-	partner={needsDomain}
-	partnerKind={data.providerKind}
-	partnerCaption={t('setup.partnerCaption', { app: APP_NAME, provider: providerName(data.providerKind) })}
+	subtitle={needsDomain ? t('domainSetup.bootstrapHint') : t('onboarding.chooseAddress')}
 >
 	{#if needsDomain}
 		{#if !data.isAdmin}
@@ -113,48 +68,8 @@
 					<p class="notice-body">{t('onboarding.waitingAdminBody')}</p>
 				</div>
 			</div>
-		{:else if !data.providerConfigured || data.loadError}
-			<div class="surface-lg notice notice-warn">
-				<Icon name={data.providerConfigured ? 'error-warning-line' : 'key-2-line'} size={18} />
-				<div>
-					<p class="notice-title">
-						{data.providerConfigured ? t('setup.couldNotLoadDomains') : missingProviderTitle(data.providerKind)}
-					</p>
-					<p class="notice-body">{data.loadError}</p>
-				</div>
-			</div>
-		{:else if connectable.length === 0}
-			<div class="surface-lg notice">
-				<Icon name="global-line" size={18} />
-				<div>
-					<p class="notice-title">{noDomainsTitle(data.providerKind)}</p>
-					<p class="notice-body">
-						{noDomainsBody(data.providerKind)}
-					</p>
-				</div>
-			</div>
 		{:else}
-			<DomainPicker domains={connectable} bind:selected />
-
-			{#if error}<p class="error">{error}</p>{/if}
-
-			<button
-				type="button"
-				class="btn-primary w-full py-2.5 mt-4"
-				disabled={connecting}
-				onclick={connectDomains}
-			>
-				{connecting
-					? t('common.connecting')
-					: selected.length === 0
-						? t('onboarding.continueNoDomain')
-						: plural(
-								$page.data.locale,
-								'onboarding.continueDomains',
-								'onboarding.continueDomainsPlural',
-								selected.length
-							)}
-			</button>
+			<a href="/admin" class="btn-primary w-full py-2.5">{t('domainSetup.openAdmin')}</a>
 		{/if}
 	{:else}
 		<form class="surface-lg address-card" onsubmit={claimAddress}>
@@ -184,7 +99,7 @@
 			</button>
 		</form>
 
-		{#if data.isAdmin && data.available.some((domain) => !domain.connected)}
+		{#if data.isAdmin}
 			<p class="footnote">
 				{t('onboarding.moreDomainsFootnote')} <a href="/admin">{t('nav.admin')}</a>.
 			</p>
@@ -208,10 +123,6 @@
 		gap: 0.75rem;
 		padding: 1.25rem;
 		color: var(--color-text-secondary);
-	}
-
-	.notice-warn {
-		box-shadow: 0 0 0 1px var(--tone-notice-line), var(--shadow-sm);
 	}
 
 	.notice-title {

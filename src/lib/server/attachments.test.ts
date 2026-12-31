@@ -14,6 +14,7 @@ import {
 	readOutboundAttachments
 } from './attachments';
 import { readForwardedAttachments } from './forward-mail';
+import { createTestDb, insertTestUser } from './test-db';
 
 describe('attachment encoding', () => {
 	test('bytes survive the trip to base64 and back', () => {
@@ -41,6 +42,28 @@ describe('attachment encoding', () => {
 			assert.equal(base64ByteLength(bytesToBase64(bytes)), length);
 		}
 	});
+});
+
+test('incoming attachment cleanup removes confirmed rejects but keeps objects if D1 may have committed', async () => {
+	const { db, sqlite } = createTestDb();
+	insertTestUser(sqlite);
+	sqlite.exec(`INSERT INTO emails (id, user_id, direction, from_addr, to_addr, subject)
+		VALUES ('email-1', 'user-1', 'inbound', 'from@fixture.invalid', 'to@fixture.invalid', 'Body')`);
+	const objects = new Set<string>();
+	const bucket = { put: async (key: string) => objects.add(key), delete: async (key: string) => objects.delete(key) } as unknown as R2Bucket;
+	const file = { filename: 'report.txt', type: 'text/plain', bytes: Uint8Array.of(1) };
+	await assert.rejects(insertAttachmentBytes(db, bucket, 'gone-email', file), /constraint failed/i);
+	assert.equal(objects.size, 0);
+	const prepare = db.prepare.bind(db);
+	db.prepare = (sql) => {
+		const statement = prepare(sql);
+		const run = statement.run.bind(statement);
+		statement.run = async () => { await run(); throw new Error('response lost'); };
+		return statement;
+	};
+	await assert.rejects(insertAttachmentBytes(db, bucket, 'email-1', file), /response lost/);
+	assert.deepEqual(sqlite.query('SELECT storage_key FROM email_attachments').all(), [...objects].map((storage_key) => ({ storage_key })));
+	assert.equal(objects.size, 1);
 });
 
 test('forward-all attachments include every message, can be excluded, and stay user-scoped', async () => {

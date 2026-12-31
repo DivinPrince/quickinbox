@@ -1,3 +1,4 @@
+import { parseTimestamp } from '$lib/utils/timestamp';
 import { stripHtml } from './html';
 import { escapeHtml } from './send-mail';
 
@@ -24,11 +25,7 @@ export type ForwardedOriginal = {
 };
 
 function forwardTimestamp(value: string): number {
-	const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value.trim())
-		? `${value.trim().replace(' ', 'T')}Z`
-		: value;
-	const timestamp = new Date(normalized).getTime();
-	return Number.isNaN(timestamp) ? 0 : timestamp;
+	return parseTimestamp(value)?.getTime() ?? 0;
 }
 
 export function orderForwardedMessages<T extends ForwardedOriginal>(messages: T[]): T[] {
@@ -43,18 +40,9 @@ export function forwardSubject(subject: string): string {
 	return FORWARD_PREFIX.test(trimmed) ? trimmed : `Fwd: ${trimmed}`;
 }
 
-/**
- * D1 stores `datetime('now')` as `YYYY-MM-DD HH:MM:SS` in UTC. Parsed as-is
- * that reads as local time in some runtimes, so the zone is made explicit
- * before it is turned into the RFC 2822 form mail headers use.
- */
+/** A stored timestamp in the RFC 2822 form mail headers use. */
 export function formatForwardDate(createdAt: string): string {
-	const iso = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(createdAt.trim())
-		? `${createdAt.trim().replace(' ', 'T')}Z`
-		: createdAt;
-
-	const date = new Date(iso);
-	return Number.isNaN(date.getTime()) ? createdAt : date.toUTCString();
+	return parseTimestamp(createdAt)?.toUTCString() ?? createdAt;
 }
 
 /** Plain text as a paragraph, for the HTML part of a message that lacks one. */

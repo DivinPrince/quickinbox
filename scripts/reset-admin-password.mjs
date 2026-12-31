@@ -58,9 +58,14 @@ if (!password || password.length < 8) usage('Password must be at least 8 charact
 
 const passwordHash = await hashPassword(password);
 const escape = (value) => value.replace(/'/g, "''");
-const sql = `UPDATE users SET password_hash = '${escape(passwordHash)}' WHERE email = '${escape(
-	email.toLowerCase()
-)}';`;
+const target = `'${escape(email.toLowerCase())}'`;
+const userId = `(SELECT id FROM users WHERE email = ${target})`;
+const sql = [
+	`UPDATE users SET password_hash = '${escape(passwordHash)}' WHERE email = ${target};`,
+	...['sessions', 'api_tokens', 'oauth_grants', 'oauth_codes', 'push_subscriptions'].map(
+		(table) => `DELETE FROM ${table} WHERE user_id = ${userId};`
+	)
+].join(' ');
 
 execSync(
 	`bunx wrangler d1 execute ${databaseName} ${local ? '--local' : '--remote'} --command "${sql.replace(/"/g, '\\"')}"`,

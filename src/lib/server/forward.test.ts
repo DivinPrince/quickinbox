@@ -4,7 +4,8 @@ import {
 	buildForwardedMessage,
 	buildForwardedMessages,
 	formatForwardDate,
-	forwardSubject
+	forwardSubject,
+	orderForwardedMessages
 } from './forward';
 
 const original = {
@@ -154,6 +155,19 @@ describe('forwarding a message', () => {
 		assert.equal(text.split('OLDER-BODY').length - 1, 1);
 		assert.equal(text.split('NEWER-BODY').length - 1, 1);
 		assert.equal(text.split('---------- Forwarded message ----------').length - 1, 2);
+	});
+
+	test('sorts zoneless times as UTC, respects offsets and treats invalid dates as the epoch', () => {
+		const chronological = [
+			'1969-12-31T23:59:59.999Z',
+			'not a date',
+			'1970-01-01T00:00:00.001Z',
+			'2026-08-24T18:00:00+10:00',
+			'2026-08-24T08:30:00',
+			'2026-08-24 09:00:00'
+		];
+		const newestFirst = chronological.map((created_at) => ({ ...original, created_at })).reverse();
+		assert.deepEqual(orderForwardedMessages(newestFirst).map((message) => message.created_at), chronological);
 	});
 
 	test('forward all preserves visible headers and never exposes Bcc', () => {

@@ -1,8 +1,10 @@
 import { DEFAULT_LOCALE, intlLocale } from '$lib/i18n/locales';
 import { translate } from '$lib/i18n/translate';
+import { parseTimestamp } from './timestamp';
 
 export function formatRelativeDate(value: string, locale: string = DEFAULT_LOCALE): string {
-	const date = new Date(value);
+	const date = parseTimestamp(value);
+	if (!date) return '';
 	const now = new Date();
 	const tag = intlLocale(locale);
 	const diffMs = now.getTime() - date.getTime();
@@ -22,18 +24,15 @@ export function formatRelativeDate(value: string, locale: string = DEFAULT_LOCAL
 }
 
 export function formatFullDate(value: string, locale: string = DEFAULT_LOCALE): string {
-	return new Date(value).toLocaleString(intlLocale(locale), {
+	const date = parseTimestamp(value);
+	if (!date) return '';
+	return date.toLocaleString(intlLocale(locale), {
 		weekday: 'short',
 		month: 'short',
 		day: 'numeric',
 		hour: 'numeric',
 		minute: '2-digit'
 	});
-}
-
-function validDate(value: string): Date | null {
-	const date = new Date(value);
-	return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function isSameCalendarDay(a: Date, b: Date): boolean {
@@ -46,7 +45,7 @@ function isSameCalendarDay(a: Date, b: Date): boolean {
 
 /** Zero mail timestamps: time for recent mail, `MMM dd` this month, else a short date. */
 export function formatMailDate(value: string, locale: string = DEFAULT_LOCALE): string {
-	const date = validDate(value);
+	const date = parseTimestamp(value);
 	if (!date) return '';
 	const now = new Date();
 	const hoursDifference = (now.getTime() - date.getTime()) / 3_600_000;
@@ -66,14 +65,14 @@ export function formatMailDate(value: string, locale: string = DEFAULT_LOCALE): 
 }
 
 export function formatMailTime(value: string, locale: string = DEFAULT_LOCALE): string {
-	const date = validDate(value);
+	const date = parseTimestamp(value);
 	if (!date) return '';
 	return date.toLocaleTimeString(intlLocale(locale), { hour: 'numeric', minute: '2-digit' });
 }
 
 /** Stack a second time line when the primary stamp is a calendar date. */
 export function shouldShowSeparateTime(value: string): boolean {
-	const date = validDate(value);
+	const date = parseTimestamp(value);
 	if (!date) return false;
 	const now = new Date();
 	if (isSameCalendarDay(date, now)) return false;

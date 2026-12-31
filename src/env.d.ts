@@ -10,6 +10,9 @@ declare global {
 		EMAIL: CloudflareSendEmailBinding;
 		EMAIL_PROVIDER?: string;
 		CLOUDFLARE_MAIL_DOMAINS?: string;
+		NIGHTMAIL_API_KEY?: string;
+		NIGHTMAIL_WEBHOOK_SECRET?: string;
+		NIGHTMAIL_SETUP_API_KEY?: string;
 		RESEND_API_KEY: string;
 		RESEND_WEBHOOK_SECRET: string;
 		VAPID_PUBLIC_KEY?: string;

@@ -16,7 +16,7 @@ type SqliteStatement = {
 	all(...params: unknown[]): Record<string, unknown>[];
 	run(...params: unknown[]): { changes: number; lastInsertRowid: number | bigint };
 };
-type Sqlite = { query(sql: string): SqliteStatement; exec(sql: string): void };
+export type Sqlite = { query(sql: string): SqliteStatement; exec(sql: string): void };
 
 function returnsRows(sql: string): boolean {
 	return /^\s*(SELECT|WITH)\b/i.test(sql) || /\bRETURNING\b/i.test(sql);
@@ -36,10 +36,11 @@ function execute(sqlite: Sqlite, sql: string, params: unknown[]) {
 	};
 }
 
-export function createTestDb(): { db: D1Database; sqlite: Sqlite } {
+export function createTestDb(through?: string): { db: D1Database; sqlite: Sqlite } {
 	const sqlite = new Database(':memory:') as Sqlite;
 	sqlite.exec('PRAGMA foreign_keys = ON');
 	for (const name of readdirSync(MIGRATIONS_DIR).filter((file) => file.endsWith('.sql')).sort()) {
+		if (through && name.slice(0, 4) > through) break;
 		sqlite.exec(readFileSync(new URL(name, MIGRATIONS_DIR), 'utf8'));
 	}
 

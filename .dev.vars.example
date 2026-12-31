@@ -3,25 +3,43 @@
 #
 # In production these live as Worker secrets / vars instead.
 
-# resend (default) or cloudflare. Set in wrangler.jsonc vars for production;
-# uncomment here only to override locally.
-# EMAIL_PROVIDER=resend
+# Optional. The provider new domains start with: nightmail (default), cloudflare
+# or resend. Installs from before per-domain routing: keep the value you had, so
+# unimported legacy domains stay on their provider.
+# EMAIL_PROVIDER=nightmail
 
-# --- Resend (EMAIL_PROVIDER=resend) ---
-# From https://resend.com/api-keys — needs full access (send + domains + receiving).
+# --- Nightmail (default) ---
+# API key from Nightmail → API keys with Send and Read on your domains. It sends,
+# reads received mail for the webhook, and lets Admin check domain status.
+NIGHTMAIL_API_KEY=REPLACE_WITH_YOUR_NIGHTMAIL_API_KEY
+# Shown once when you create the inbound webhook for /api/webhooks/nightmail
+# (see the README). Starts with whsec_.
+NIGHTMAIL_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# --- Resend (if used) ---
+# Runtime sending key. A sending-only key is enough if not also used for receiving.
 RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# Optional separate receiving key with access to Received Emails and domains.
+# RESEND_RECEIVING_API_KEY=
+# Optional exact, private Resend-assigned *.resend.app forwarding hostname.
+# RESEND_FORWARDING_HOST=
 
 # Shown once when you create the webhook at https://resend.com/webhooks
 # (see the README). Starts with whsec_.
 RESEND_WEBHOOK_SECRET=whsec_xxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
-# --- Cloudflare Email (EMAIL_PROVIDER=cloudflare) ---
-# Comma-separated domains already onboarded in Email Service / Email Routing.
-# CLOUDFLARE_MAIL_DOMAINS=example.com,mail.example.com
+# --- Optional Admin setup grants; keep secrets off the client ---
+# NIGHTMAIL_SETUP_API_KEY=
+# RESEND_SETUP_API_KEY=
+# RESEND_SETUP_ACCOUNT_KEY_ID=
+# CLOUDFLARE_SETUP_API_TOKEN=
+# CLOUDFLARE_SETUP_POLICY_TOKEN=
+# CLOUDFLARE_SETUP_ACCOUNT_ID=
+# CLOUDFLARE_SETUP_WORKER=
 
 # --- Telegram notifications (optional) ---
 # Ping a Telegram chat on every inbound message. Both values are required —
-# leave either blank and notifications stay off. Works with both providers.
+# leave either blank and notifications stay off. Works with every provider.
 # Token from @BotFather; chat id from @userinfobot (negative for groups).
 # Production values should be added with `wrangler secret put`, not committed.
 # TELEGRAM_BOT_TOKEN=123456789:AA...
