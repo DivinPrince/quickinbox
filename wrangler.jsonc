@@ -46,7 +46,7 @@
 	// installation" in the README.
 
 	"vars": {
-		"EMAIL_PROVIDER": "resend",
+		"EMAIL_PROVIDER": "cloudflare",
 		// Dashboard form requires a non-empty value. Keep example.com for
 		// Resend; replace with your domain when EMAIL_PROVIDER=cloudflare.
 		"CLOUDFLARE_MAIL_DOMAINS": "hannan.click"
